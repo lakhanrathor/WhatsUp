@@ -1,0 +1,1123 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { chatApi, scheduleApi, threadApi } from "../lib/api";
+import { id, sameId } from "../lib/format";
+import {
+  chatDisplayName,
+  isRestricted,
+  sortChats,
+  threadAudienceIds,
+} from "../lib/chat";
+import { showDesktopNotification } from "../lib/prefs";
+import {
+  canEncryptChat,
+  canEncryptThread,
+  clearPlaintextCache,
+  forgetMessage,
+  openChatPreviews,
+  openMessage,
+  openMessages,
+  openSocketMessage,
+  sealForChat,
+  sealForThread,
+  threadRecipients,
+} from "../lib/messageCrypto";
+import { useAuth } from "./AuthContext";
+import { useSocket } from "./SocketContext";
+import { useToast } from "./ToastContext";
+
+const ChatContext = createContext(null);
+
+export function ChatProvider({ children }) {
+  const { user, getKeys, encryption } = useAuth();
+  const { socket } = useSocket();
+  const toast = useToast();
+  const userId = user?.id;
+
+  /** Read at call time so key unlocking mid-session is picked up immediately. */
+  const privateKey = () => getKeys()?.privateKey || null;
+
+  /* ----------------------------- state ---------------------------------- */
+  const [chats, setChats] = useState([]);
+  const [chatsLoading, setChatsLoading] = useState(true);
+  const [activeChatId, setActiveChatId] = useState(null);
+  /** A user picked from search whose 1:1 chat doesn't exist server-side yet. */
+  const [draftPartner, setDraftPartner] = useState(null);
+
+  const [messages, setMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [hasMoreMessages, setHasMoreMessages] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [sending, setSending] = useState(false);
+  /** Composer draft lives here so "edit scheduled message" can prefill it. */
+  const [composerText, setComposerText] = useState("");
+
+  const [typingNames, setTypingNames] = useState([]);
+  const [selectedMessageIds, setSelectedMessageIds] = useState([]);
+  const [selectedChatIds, setSelectedChatIds] = useState([]);
+
+  /** Pending selective-visibility audience for the *next* message. */
+  const [visibility, setVisibility] = useState(null);
+  /** Pending schedule for the next message: { date, time, editingId }. */
+  const [scheduleDraft, setScheduleDraft] = useState(null);
+  const [scheduledMessages, setScheduledMessages] = useState([]);
+
+  /* thread ("continue privately") rail */
+  const [thread, setThread] = useState(null); // { id, parentMessage, messages }
+  const [threadLoading, setThreadLoading] = useState(false);
+
+  /* --------------------------- stable refs ------------------------------ */
+  const activeChatIdRef = useRef(null);
+  const messageRequestRef = useRef(0);
+  /** Timestamp of the oldest message on screen — the pagination cursor. */
+  const oldestCursorRef = useRef(null);
+  const loadingOlderRef = useRef(false);
+  /** Mirror of `chats` so callbacks can read it without re-binding. */
+  const chatsRef = useRef([]);
+  const pendingSeqRef = useRef(0);
+  const typingTimersRef = useRef(new Map());
+  const typingEmitRef = useRef(0);
+  const threadIdRef = useRef(null);
+
+  useEffect(() => {
+    activeChatIdRef.current = activeChatId;
+  }, [activeChatId]);
+
+  useEffect(() => {
+    threadIdRef.current = thread?.id || null;
+  }, [thread]);
+
+  useEffect(() => {
+    chatsRef.current = chats;
+  }, [chats]);
+
+  /** Keep the transcript in chronological order after any local insertion. */
+  const insertMessage = useCallback((message) => {
+    setMessages((current) => {
+      if (current.some((item) => sameId(item, message))) return current;
+      const next = [...current, message];
+      next.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+      return next;
+    });
+  }, []);
+
+  /**
+   * Update one row of the chat list in place. Far cheaper than re-fetching the
+   * whole list — which used to happen on every single message. Returns false if
+   * the chat isn't known locally, so the caller can fall back to a full reload.
+   */
+  const patchChatRow = useCallback(
+    (chatId, { preview, bumpUnread = false, clearUnread = false }) => {
+      if (!chatsRef.current.some((chat) => sameId(chat, chatId))) return false;
+
+      setChats((current) => {
+        const next = current.map((chat) => {
+          if (!sameId(chat, chatId)) return chat;
+
+          const counts = { ...(chat.unreadCounts || {}) };
+          if (clearUnread) counts[userId] = 0;
+          else if (bumpUnread) counts[userId] = Number(counts[userId] || 0) + 1;
+
+          return {
+            ...chat,
+            lastMessage: preview !== undefined ? preview : chat.lastMessage,
+            updatedAt: preview?.createdAt || new Date().toISOString(),
+            unreadCounts: counts,
+          };
+        });
+        return sortChats(next);
+      });
+
+      return true;
+    },
+    [userId]
+  );
+
+  const activeChat = useMemo(
+    () => chats.find((chat) => sameId(chat, activeChatId)) || null,
+    [chats, activeChatId]
+  );
+
+  /* ============================ chats =================================== */
+
+  const loadChats = useCallback(async () => {
+    if (!userId) return [];
+    try {
+      const data = await chatApi.listForUser(userId);
+      // Sidebar previews arrive encrypted; decrypt before they hit the UI.
+      const readable = await openChatPreviews(
+        Array.isArray(data) ? data : [],
+        privateKey()
+      );
+      const sorted = sortChats(readable);
+      setChats(sorted);
+      return sorted;
+    } catch (error) {
+      toast.error("Couldn't load chats", error.message);
+      return [];
+    } finally {
+      setChatsLoading(false);
+    }
+  }, [userId, toast]);
+
+  useEffect(() => {
+    if (!userId) return;
+    setChatsLoading(true);
+    loadChats();
+  }, [userId, loadChats]);
+
+  /* =========================== messages ================================= */
+
+  const loadMessages = useCallback(
+    async (chatId, { quiet = false } = {}) => {
+      if (!chatId || !userId) return;
+
+      const requestId = messageRequestRef.current + 1;
+      messageRequestRef.current = requestId;
+      if (!quiet) setMessagesLoading(true);
+
+      try {
+        const data = await chatApi.messages(chatId, userId);
+        const readable = await openMessages(data?.messages || [], privateKey());
+
+        // Ignore responses that arrived after the user moved to another chat.
+        if (messageRequestRef.current !== requestId) return;
+        if (!sameId(chatId, activeChatIdRef.current)) return;
+
+        setMessages(readable);
+        setHasMoreMessages(Boolean(data?.hasMore));
+        oldestCursorRef.current = data?.cursor || null;
+
+        const hasIncoming = readable.some(
+          (message) => !sameId(message.senderId, userId)
+        );
+        if (hasIncoming) socket?.emit("message-read", { chatId, userId });
+      } catch (error) {
+        if (messageRequestRef.current === requestId) {
+          toast.error("Couldn't load messages", error.message);
+        }
+      } finally {
+        if (messageRequestRef.current === requestId) setMessagesLoading(false);
+      }
+    },
+    [userId, socket, toast]
+  );
+
+  /**
+   * Fetch the page of history before the oldest message on screen. Only the
+   * newest page loads up front, so opening a long conversation stays cheap no
+   * matter how much history it has.
+   */
+  const loadOlderMessages = useCallback(async () => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId || !userId) return;
+    if (loadingOlderRef.current || !oldestCursorRef.current) return;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+
+    try {
+      const data = await chatApi.messages(chatId, userId, {
+        before: oldestCursorRef.current,
+      });
+      const older = await openMessages(data?.messages || [], privateKey());
+
+      if (!sameId(chatId, activeChatIdRef.current)) return;
+
+      if (older.length) {
+        setMessages((current) => {
+          const seen = new Set(current.map((message) => id(message)));
+          const fresh = older.filter((message) => !seen.has(id(message)));
+          return [...fresh, ...current];
+        });
+      }
+
+      setHasMoreMessages(Boolean(data?.hasMore) && older.length > 0);
+      oldestCursorRef.current = data?.cursor || null;
+    } catch (error) {
+      toast.error("Couldn't load older messages", error.message);
+    } finally {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    }
+  }, [userId, toast]);
+
+  const refreshScheduled = useCallback(
+    async (chatId) => {
+      const target = chatId || activeChatIdRef.current;
+      if (!target || !userId) {
+        setScheduledMessages([]);
+        return [];
+      }
+      try {
+        const data = await scheduleApi.forChat(target, userId);
+        const list = Array.isArray(data) ? data : [];
+        // The queue is sealed on the server too, so decrypt for the sender's list.
+        const readable = await Promise.all(
+          list.map((item) => openMessage(item, privateKey()))
+        );
+        readable.sort((a, b) => new Date(a.scheduledFor) - new Date(b.scheduledFor));
+        setScheduledMessages(readable);
+        return readable;
+      } catch {
+        setScheduledMessages([]);
+        return [];
+      }
+    },
+    [userId]
+  );
+
+  /* ======================== opening / closing ============================ */
+
+  const openChat = useCallback(
+    async (chat) => {
+      const chatId = id(chat);
+      if (!chatId) return;
+
+      setDraftPartner(null);
+      setActiveChatId(chatId);
+      activeChatIdRef.current = chatId;
+      setMessages([]);
+      setHasMoreMessages(false);
+      oldestCursorRef.current = null;
+      setSelectedMessageIds([]);
+      setVisibility(null);
+      setScheduleDraft(null);
+      setComposerText("");
+      setTypingNames([]);
+      setThread(null);
+
+      socket?.emit("join-chat", chatId);
+
+      // Optimistically clear the unread badge, then persist.
+      setChats((current) =>
+        current.map((item) =>
+          sameId(item, chatId)
+            ? { ...item, unreadCounts: { ...(item.unreadCounts || {}), [userId]: 0 } }
+            : item
+        )
+      );
+
+      await Promise.all([
+        loadMessages(chatId),
+        chatApi.markRead(chatId, userId).catch(() => {}),
+        refreshScheduled(chatId),
+      ]);
+    },
+    [socket, userId, loadMessages, refreshScheduled]
+  );
+
+  const closeChat = useCallback(() => {
+    setActiveChatId(null);
+    activeChatIdRef.current = null;
+    setDraftPartner(null);
+    setMessages([]);
+    setHasMoreMessages(false);
+    oldestCursorRef.current = null;
+    setSelectedMessageIds([]);
+    setVisibility(null);
+    setScheduleDraft(null);
+    setComposerText("");
+    setThread(null);
+    setScheduledMessages([]);
+  }, []);
+
+  /** Compose to a user with no existing chat — created lazily on first send. */
+  const startDraftChat = useCallback(
+    (partner) => {
+      const existing = chats.find(
+        (chat) =>
+          chat.type === "private" &&
+          (chat.members || []).some((member) => sameId(member, partner))
+      );
+
+      if (existing) {
+        openChat(existing);
+        return;
+      }
+
+      setActiveChatId(null);
+      activeChatIdRef.current = null;
+      setMessages([]);
+      setHasMoreMessages(false);
+      oldestCursorRef.current = null;
+      setSelectedMessageIds([]);
+      setVisibility(null);
+      setScheduleDraft(null);
+      setComposerText("");
+      setScheduledMessages([]);
+      setThread(null);
+      setDraftPartner(partner);
+    },
+    [chats, openChat]
+  );
+
+  /* ============================ sending ================================= */
+
+  const sendMessage = useCallback(
+    async (rawText) => {
+      const text = rawText.trim();
+      if (!text || !userId) return false;
+
+      const visibilityPayload = {
+        visibilityType: visibility?.type || "all",
+        visibleTo: visibility?.visibleTo || [],
+      };
+
+      setSending(true);
+      try {
+        /* ---------- scheduled ---------- */
+        if (scheduleDraft?.when) {
+          if (!activeChatIdRef.current) {
+            toast.error("Open a chat first", "Scheduling needs an existing conversation.");
+            return false;
+          }
+
+          /* Sealed now, for the audience as it stands now. The server holds
+             only ciphertext while the message waits in the queue. */
+          let body = { text };
+          if (canEncryptChat(activeChat, userId, getKeys())) {
+            try {
+              body = await sealForChat(text, activeChat, userId, visibility);
+            } catch (error) {
+              console.warn("Scheduling without encryption:", error.message);
+            }
+          }
+
+          if (scheduleDraft.editingId) {
+            await scheduleApi.update(scheduleDraft.editingId, {
+              ...body,
+              scheduledFor: scheduleDraft.when,
+              ...visibilityPayload,
+            });
+            toast.success("Scheduled message updated");
+          } else {
+            await scheduleApi.create({
+              chatId: activeChatIdRef.current,
+              senderId: userId,
+              ...body,
+              scheduledFor: scheduleDraft.when,
+              ...visibilityPayload,
+            });
+            toast.success("Message scheduled", "We'll send it at the chosen time.");
+          }
+
+          setScheduleDraft(null);
+          setVisibility(null);
+          setComposerText("");
+          await refreshScheduled();
+          return true;
+        }
+
+        /* ---------- create the 1:1 chat on first message ---------- */
+        let chatId = activeChatIdRef.current;
+        /**
+         * The chat used to decide on (and address) encryption. For a brand-new
+         * conversation it must come from the create response: state hasn't been
+         * refreshed yet, and without it the very first message would fall back
+         * to plaintext.
+         */
+        let targetChat =
+          chats.find((item) => sameId(item, chatId)) ||
+          (sameId(chatId, activeChatIdRef.current) ? activeChat : null);
+
+        if (!chatId) {
+          if (!draftPartner) {
+            toast.error("Select a chat", "Pick a conversation to send this message.");
+            return false;
+          }
+          const created = await chatApi.createPrivate(userId, id(draftPartner));
+          chatId = id(created);
+          targetChat = created;
+          setActiveChatId(chatId);
+          activeChatIdRef.current = chatId;
+          setDraftPartner(null);
+          socket?.emit("join-chat", chatId);
+        }
+
+        /**
+         * Show the message straight away, then reconcile with the server.
+         * Waiting for the round trip before drawing anything made sending feel
+         * slow on any real network, however fast the server actually is.
+         */
+        pendingSeqRef.current += 1;
+        const tempId = `pending:${pendingSeqRef.current}`;
+        const stagedVisibility = visibility;
+
+        insertMessage({
+          _id: tempId,
+          chatId,
+          senderId: {
+            _id: userId,
+            username: user.username,
+            profilePic: user.profilePic,
+          },
+          text,
+          status: "sending",
+          pending: true,
+          decrypted: true,
+          createdAt: new Date().toISOString(),
+          ...visibilityPayload,
+        });
+
+        // Free the composer immediately — the draft is already on screen.
+        setVisibility(null);
+        setComposerText("");
+
+        /**
+         * Encrypt whenever every participant has a key — direct chats and
+         * groups alike. Selective visibility is applied by sealing only for the
+         * chosen audience, so the restriction becomes cryptographic. Anything
+         * that can't be encrypted still sends as plaintext.
+         */
+        let payload = { chatId, senderId: userId, text, ...visibilityPayload };
+
+        if (canEncryptChat(targetChat, userId, getKeys())) {
+          try {
+            payload = {
+              chatId,
+              senderId: userId,
+              ...visibilityPayload,
+              ...(await sealForChat(text, targetChat, userId, stagedVisibility)),
+            };
+          } catch (error) {
+            console.warn("Falling back to an unencrypted message:", error.message);
+          }
+        }
+
+        let saved;
+        try {
+          saved = await chatApi.sendMessage(payload);
+        } catch (error) {
+          /* Leave the bubble in place, marked failed, so the text isn't lost
+             and the user can retry it. */
+          setMessages((current) =>
+            current.map((message) =>
+              id(message) === tempId
+                ? {
+                    ...message,
+                    pending: false,
+                    failed: true,
+                    status: "failed",
+                    retry: { text, visibility: stagedVisibility },
+                  }
+                : message
+            )
+          );
+          toast.error("Message not sent", error.message);
+          return false;
+        }
+
+        // The server never sees the text, so put it back for local rendering.
+        const confirmed = { ...saved, text, decrypted: true };
+
+        setMessages((current) => {
+          const withoutTemp = current.filter((message) => id(message) !== tempId);
+          // The realtime echo may have landed first; don't duplicate it.
+          if (withoutTemp.some((message) => sameId(message, confirmed))) {
+            return withoutTemp;
+          }
+          const next = [...withoutTemp, confirmed];
+          next.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+          return next;
+        });
+
+        /* Patch this chat's row instead of refetching the whole list. */
+        if (!patchChatRow(chatId, { preview: confirmed, clearUnread: true })) {
+          loadChats();
+        }
+
+        return true;
+      } catch (error) {
+        toast.error("Message not sent", error.message);
+        return false;
+      } finally {
+        setSending(false);
+      }
+    },
+    [
+      userId,
+      user?.username,
+      user?.profilePic,
+      visibility,
+      scheduleDraft,
+      draftPartner,
+      socket,
+      toast,
+      loadChats,
+      refreshScheduled,
+      chats,
+      activeChat,
+      getKeys,
+      insertMessage,
+      patchChatRow,
+    ]
+  );
+
+  /** Re-send a message whose delivery failed, reusing its original audience. */
+  const retryMessage = useCallback(
+    async (messageId) => {
+      const failed = messages.find((message) => id(message) === String(messageId));
+      if (!failed?.retry) return false;
+
+      setMessages((current) =>
+        current.filter((message) => id(message) !== String(messageId))
+      );
+      setVisibility(failed.retry.visibility || null);
+      return sendMessage(failed.retry.text);
+    },
+    [messages, sendMessage]
+  );
+
+  /** Drop a failed message without re-sending it. */
+  const discardMessage = useCallback((messageId) => {
+    setMessages((current) =>
+      current.filter((message) => id(message) !== String(messageId))
+    );
+  }, []);
+
+  /* =========================== typing =================================== */
+
+  const notifyTyping = useCallback(() => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId || !socket) return;
+
+    const now = Date.now();
+    // Throttle: one "typing" ping per 1.5s of continuous typing.
+    if (now - typingEmitRef.current > 1500) {
+      typingEmitRef.current = now;
+      socket.emit("typing", { chatId, username: user.username });
+    }
+  }, [socket, user?.username]);
+
+  const notifyStopTyping = useCallback(() => {
+    const chatId = activeChatIdRef.current;
+    if (!chatId || !socket) return;
+    typingEmitRef.current = 0;
+    socket.emit("stop-typing", { chatId, username: user?.username });
+  }, [socket, user?.username]);
+
+  /* ======================= message selection ============================ */
+
+  const toggleMessageSelection = useCallback((messageId) => {
+    setSelectedMessageIds((current) =>
+      current.includes(messageId)
+        ? current.filter((item) => item !== messageId)
+        : [...current, messageId]
+    );
+  }, []);
+
+  const clearMessageSelection = useCallback(() => setSelectedMessageIds([]), []);
+
+  const deleteSelectedMessages = useCallback(async () => {
+    if (!selectedMessageIds.length) return;
+    const count = selectedMessageIds.length;
+    try {
+      await chatApi.deleteMessages(selectedMessageIds, userId);
+      selectedMessageIds.forEach(forgetMessage);
+      setMessages((current) =>
+        current.filter((message) => !selectedMessageIds.includes(id(message)))
+      );
+      setSelectedMessageIds([]);
+      toast.success(`Deleted ${count} message${count === 1 ? "" : "s"}`);
+      loadChats();
+    } catch (error) {
+      toast.error("Couldn't delete messages", error.message);
+    }
+  }, [selectedMessageIds, userId, toast, loadChats]);
+
+  /* ========================= chat selection ============================= */
+
+  const toggleChatSelection = useCallback((chatId) => {
+    setSelectedChatIds((current) =>
+      current.includes(chatId)
+        ? current.filter((item) => item !== chatId)
+        : [...current, chatId]
+    );
+  }, []);
+
+  const clearChatSelection = useCallback(() => setSelectedChatIds([]), []);
+
+  const hideChats = useCallback(
+    async (chatIds) => {
+      const ids = (chatIds || []).map(String).filter(Boolean);
+      if (!ids.length) return;
+
+      try {
+        await chatApi.hideChats(ids, userId);
+        if (ids.some((chatId) => sameId(chatId, activeChatIdRef.current))) closeChat();
+        setSelectedChatIds((current) => current.filter((chatId) => !ids.includes(chatId)));
+        toast.success(`Removed ${ids.length} chat${ids.length === 1 ? "" : "s"}`);
+        await loadChats();
+      } catch (error) {
+        toast.error("Couldn't remove chats", error.message);
+      }
+    },
+    [userId, toast, loadChats, closeChat]
+  );
+
+  const hideSelectedChats = useCallback(
+    () => hideChats(selectedChatIds),
+    [hideChats, selectedChatIds]
+  );
+
+  /* ============================ threads ================================= */
+
+  const loadThreadMessages = useCallback(
+    async (threadId, { quiet = false } = {}) => {
+      if (!threadId) return;
+      if (!quiet) setThreadLoading(true);
+      try {
+        const data = await threadApi.messages(threadId, userId);
+        const key = privateKey();
+        const [messages, parentMessage] = await Promise.all([
+          openMessages(data.messages || [], key),
+          data.parentMessage ? openMessage(data.parentMessage, key) : null,
+        ]);
+
+        if (threadIdRef.current !== threadId) return;
+        setThread((current) =>
+          current && current.id === threadId
+            ? {
+                ...current,
+                messages,
+                parentMessage: parentMessage || current.parentMessage,
+                participants: data.participants || current.participants,
+              }
+            : current
+        );
+      } catch (error) {
+        toast.error("Couldn't load the private thread", error.message);
+      } finally {
+        setThreadLoading(false);
+      }
+    },
+    [toast]
+  );
+
+  const openThread = useCallback(
+    async (message) => {
+      if (!activeChat) return;
+      setThreadLoading(true);
+      try {
+        let existing = await threadApi.byMessage(id(message));
+
+        if (!existing || !existing._id) {
+          existing = await threadApi.create({
+            parentMessage: id(message),
+            parentChat: id(activeChat),
+            participants: threadAudienceIds(message, activeChat),
+            creator: id(message.senderId),
+          });
+        }
+
+        const threadId = id(existing);
+        threadIdRef.current = threadId;
+        setThread({
+          id: threadId,
+          parentMessage: message,
+          messages: [],
+          // Populated participants carry the public keys replies are sealed to.
+          participants: existing.participants || [],
+        });
+        socket?.emit("join-thread", threadId);
+        await loadThreadMessages(threadId, { quiet: true });
+      } catch (error) {
+        toast.error("Couldn't open the private thread", error.message);
+      } finally {
+        setThreadLoading(false);
+      }
+    },
+    [activeChat, socket, loadThreadMessages, toast]
+  );
+
+  const closeThread = useCallback(() => {
+    threadIdRef.current = null;
+    setThread(null);
+  }, []);
+
+  const sendThreadMessage = useCallback(
+    async (rawText) => {
+      const text = rawText.trim();
+      if (!text || !thread?.id) return false;
+      try {
+        /* Threads inherit their audience from the parent message, so replies are
+           sealed to exactly that participant list. */
+        let body = { text };
+        const participants = thread.participants || [];
+
+        if (canEncryptThread(participants, getKeys())) {
+          try {
+            body = await sealForThread(text, threadRecipients(participants));
+          } catch (error) {
+            console.warn("Sending thread reply unencrypted:", error.message);
+          }
+        }
+
+        const saved = await threadApi.send(thread.id, userId, body);
+        setThread((current) =>
+          current && current.id === thread.id
+            ? {
+                ...current,
+                messages: [
+                  ...current.messages,
+                  {
+                    ...saved,
+                    // The server never saw the text; keep it for local render.
+                    text,
+                    decrypted: true,
+                    senderId: { _id: userId, username: user.username },
+                  },
+                ],
+              }
+            : current
+        );
+        return true;
+      } catch (error) {
+        toast.error("Message not sent", error.message);
+        return false;
+      }
+    },
+    [thread?.id, thread?.participants, userId, user?.username, toast, getKeys]
+  );
+
+  /* ====================== realtime subscriptions ========================= */
+
+  useEffect(() => {
+    if (!socket || !userId) return undefined;
+
+    /**
+     * The payload carries the whole message, so it can be dropped straight into
+     * state. This used to re-download the entire conversation *and* the whole
+     * chat list on every single message, which multiplied with history length
+     * and chat count.
+     */
+    const onReceive = async (data) => {
+      const incomingChatId = String(data.chatId);
+      const isMine = sameId(data.senderId, userId) || data.sender === user?.username;
+      const isActive = incomingChatId === String(activeChatIdRef.current);
+
+      if (!isMine) {
+        socket.emit("message-delivered", {
+          messageId: data.messageId,
+          chatId: incomingChatId,
+        });
+      }
+
+      // Decrypt once, then reuse for the bubble, the preview and the toast.
+      const plaintext = await openSocketMessage(data, privateKey());
+      const readable = plaintext || (data.encrypted ? "" : data.text || "");
+
+      const message = {
+        _id: data.messageId,
+        chatId: incomingChatId,
+        senderId: {
+          _id: data.senderId,
+          username: data.sender,
+          profilePic: data.senderProfilePic || null,
+        },
+        text: readable,
+        status: data.status || "sent",
+        encrypted: Boolean(data.encrypted),
+        decrypted: data.encrypted ? Boolean(plaintext) : true,
+        decryptError: data.encrypted && !plaintext ? "failed" : undefined,
+        visibilityType: data.visibilityType || "all",
+        visibleTo: data.visibleTo || [],
+        createdAt: data.createdAt || new Date().toISOString(),
+      };
+
+      if (isActive) insertMessage(message);
+
+      if (!isMine && (!isActive || document.hidden)) {
+        const senderName = data.sender || "New message";
+        toast.push({
+          title: senderName,
+          text: readable || (data.encrypted ? "Encrypted message" : ""),
+          tone: data.restricted ? "lock" : "message",
+          onClick: () => openChat({ _id: incomingChatId }),
+        });
+
+        showDesktopNotification({
+          title: `${senderName} · WhatsUp`,
+          body: readable || "New message",
+          icon: user?.profilePic || undefined,
+        });
+      }
+
+      /* Patch the affected row; only fall back to a full reload for a chat this
+         client hasn't seen yet. */
+      const patched = patchChatRow(incomingChatId, {
+        preview: message,
+        bumpUnread: !isMine && !isActive,
+        clearUnread: isActive,
+      });
+      if (!patched) loadChats();
+    };
+
+    const onChatRefresh = () => loadChats();
+
+    const onTyping = ({ chatId, username }) => {
+      if (String(chatId) !== String(activeChatIdRef.current)) return;
+      if (username === user?.username) return;
+
+      setTypingNames((current) =>
+        current.includes(username) ? current : [...current, username]
+      );
+
+      const timers = typingTimersRef.current;
+      if (timers.has(username)) window.clearTimeout(timers.get(username));
+      timers.set(
+        username,
+        window.setTimeout(() => {
+          setTypingNames((current) => current.filter((name) => name !== username));
+          timers.delete(username);
+        }, 3200)
+      );
+    };
+
+    const onStopTyping = ({ username } = {}) => {
+      if (!username) {
+        setTypingNames([]);
+        return;
+      }
+      setTypingNames((current) => current.filter((name) => name !== username));
+      const timers = typingTimersRef.current;
+      if (timers.has(username)) {
+        window.clearTimeout(timers.get(username));
+        timers.delete(username);
+      }
+    };
+
+    const onDelivered = ({ chatId, messageId }) => {
+      if (String(chatId) !== String(activeChatIdRef.current)) return;
+      setMessages((current) =>
+        current.map((message) =>
+          sameId(message, messageId) && message.status === "sent"
+            ? { ...message, status: "delivered" }
+            : message
+        )
+      );
+    };
+
+    const onRead = ({ chatId, userId: readerId }) => {
+      if (String(chatId) !== String(activeChatIdRef.current)) return;
+      if (sameId(readerId, userId)) return;
+      setMessages((current) =>
+        current.map((message) =>
+          sameId(message.senderId, userId) ? { ...message, status: "read" } : message
+        )
+      );
+    };
+
+    const onThreadMessage = ({ threadId }) => {
+      if (!threadIdRef.current || String(threadId) !== String(threadIdRef.current)) return;
+      loadThreadMessages(threadIdRef.current, { quiet: true });
+    };
+
+    socket.on("receive-message", onReceive);
+    socket.on("chat:refresh", onChatRefresh);
+    socket.on("user-typing", onTyping);
+    socket.on("user-stop-typing", onStopTyping);
+    socket.on("message-delivered", onDelivered);
+    socket.on("message-read", onRead);
+    socket.on("thread:message", onThreadMessage);
+
+    return () => {
+      socket.off("receive-message", onReceive);
+      socket.off("chat:refresh", onChatRefresh);
+      socket.off("user-typing", onTyping);
+      socket.off("user-stop-typing", onStopTyping);
+      socket.off("message-delivered", onDelivered);
+      socket.off("message-read", onRead);
+      socket.off("thread:message", onThreadMessage);
+    };
+  }, [
+    socket,
+    userId,
+    user?.username,
+    user?.profilePic,
+    toast,
+    loadChats,
+    loadMessages,
+    loadThreadMessages,
+    openChat,
+    insertMessage,
+    patchChatRow,
+  ]);
+
+  /* Re-join the room after a reconnect so live updates resume. */
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onConnect = () => {
+      if (activeChatIdRef.current) socket.emit("join-chat", activeChatIdRef.current);
+      if (threadIdRef.current) socket.emit("join-thread", threadIdRef.current);
+      loadChats();
+    };
+    socket.on("connect", onConnect);
+    return () => socket.off("connect", onConnect);
+  }, [socket, loadChats]);
+
+  useEffect(
+    () => () => {
+      typingTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+      typingTimersRef.current.clear();
+    },
+    []
+  );
+
+  /* Never let decrypted text linger in memory across accounts. */
+  useEffect(() => () => clearPlaintextCache(), [userId]);
+
+  /* Re-render messages once keys become available (e.g. unlocked mid-session). */
+  useEffect(() => {
+    if (encryption.status !== "ready") return;
+    if (activeChatIdRef.current) {
+      loadMessages(activeChatIdRef.current, { quiet: true });
+    }
+  }, [encryption.status, loadMessages]);
+
+  /* ======================= group mutations ============================== */
+
+  const withRefresh = useCallback(
+    async (task, successMessage) => {
+      try {
+        const result = await task();
+        await loadChats();
+        if (activeChatIdRef.current) {
+          await loadMessages(activeChatIdRef.current, { quiet: true });
+        }
+        if (successMessage) toast.success(successMessage);
+        return result;
+      } catch (error) {
+        toast.error("Something went wrong", error.message);
+        return null;
+      }
+    },
+    [loadChats, loadMessages, toast]
+  );
+
+  const value = useMemo(
+    () => ({
+      /* data */
+      chats,
+      chatsLoading,
+      activeChat,
+      activeChatId,
+      draftPartner,
+      messages,
+      messagesLoading,
+      hasMoreMessages,
+      loadingOlder,
+      sending,
+      composerText,
+      setComposerText,
+      typingNames,
+      selectedMessageIds,
+      selectedChatIds,
+      visibility,
+      scheduleDraft,
+      scheduledMessages,
+      thread,
+      threadLoading,
+
+      /* chat lifecycle */
+      loadChats,
+      loadMessages,
+      loadOlderMessages,
+      retryMessage,
+      discardMessage,
+      openChat,
+      closeChat,
+      startDraftChat,
+      sendMessage,
+
+      /* composer modifiers */
+      setVisibility,
+      setScheduleDraft,
+      refreshScheduled,
+
+      /* typing */
+      notifyTyping,
+      notifyStopTyping,
+
+      /* selection */
+      toggleMessageSelection,
+      clearMessageSelection,
+      deleteSelectedMessages,
+      toggleChatSelection,
+      clearChatSelection,
+      hideSelectedChats,
+      hideChats,
+
+      /* threads */
+      openThread,
+      closeThread,
+      sendThreadMessage,
+
+      /* group admin */
+      withRefresh,
+    }),
+    [
+      chats,
+      chatsLoading,
+      activeChat,
+      activeChatId,
+      draftPartner,
+      messages,
+      messagesLoading,
+      hasMoreMessages,
+      loadingOlder,
+      sending,
+      composerText,
+      typingNames,
+      selectedMessageIds,
+      selectedChatIds,
+      visibility,
+      scheduleDraft,
+      scheduledMessages,
+      thread,
+      threadLoading,
+      loadChats,
+      loadMessages,
+      loadOlderMessages,
+      retryMessage,
+      discardMessage,
+      openChat,
+      closeChat,
+      startDraftChat,
+      sendMessage,
+      refreshScheduled,
+      notifyTyping,
+      notifyStopTyping,
+      toggleMessageSelection,
+      clearMessageSelection,
+      deleteSelectedMessages,
+      toggleChatSelection,
+      clearChatSelection,
+      hideSelectedChats,
+      hideChats,
+      openThread,
+      closeThread,
+      sendThreadMessage,
+      withRefresh,
+    ]
+  );
+
+  return <ChatContext.Provider value={value}>{children}</ChatContext.Provider>;
+}
+
+export function useChat() {
+  const ctx = useContext(ChatContext);
+  if (!ctx) throw new Error("useChat must be used inside <ChatProvider>");
+  return ctx;
+}
+
+/** Convenience: does this message have a restricted audience? */
+export { isRestricted, chatDisplayName };

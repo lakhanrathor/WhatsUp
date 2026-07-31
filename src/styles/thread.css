@@ -1,0 +1,188 @@
+/* ==========================================================================
+   Private thread rail
+   ========================================================================== */
+
+.thread-head {
+  background:
+    linear-gradient(
+      to bottom,
+      color-mix(in srgb, var(--lock-500) 9%, var(--surface)),
+      var(--surface)
+    );
+  border-bottom: 1px solid color-mix(in srgb, var(--lock-500) 22%, var(--border));
+}
+
+.thread-head__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--lock-500) 16%, transparent);
+  color: var(--lock-400);
+}
+
+/* ---- Parent message context card -------------------------------------- */
+.thread-context {
+  flex-shrink: 0;
+  margin: var(--sp-4) var(--sp-4) 0;
+  padding: var(--sp-3);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--lock-500);
+}
+
+.thread-context__label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 4px;
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--lock-400);
+}
+
+.thread-context__text {
+  font-size: var(--text-sm);
+  color: var(--text-2);
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+/* ---- Messages --------------------------------------------------------- */
+.thread-msgs {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  padding: var(--sp-4);
+}
+
+.thread-msg {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-width: 88%;
+  padding: 8px 12px;
+  border-radius: var(--r-lg);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  animation: msg-in var(--dur) var(--ease-out);
+}
+
+.thread-msg--in {
+  align-self: flex-start;
+  background: var(--bubble-in);
+  border: 1px solid var(--bubble-in-border);
+  border-bottom-left-radius: var(--r-xs);
+}
+
+.thread-msg--out {
+  align-self: flex-end;
+  background-image: var(--grad-lock);
+  color: #1a1204;
+  border-bottom-right-radius: var(--r-xs);
+  box-shadow: 0 6px 18px -8px color-mix(in srgb, var(--lock-600) 70%, transparent);
+}
+
+.thread-msg__sender {
+  font-size: var(--text-2xs);
+  font-weight: 700;
+  color: var(--brand-400);
+}
+
+.thread-msg--out .thread-msg__sender {
+  color: color-mix(in srgb, #1a1204 70%, transparent);
+}
+
+.thread-msg__time {
+  align-self: flex-end;
+  font-size: var(--text-2xs);
+  opacity: 0.7;
+  line-height: 1;
+  margin-top: 3px;
+}
+
+/* ---- Composer --------------------------------------------------------- */
+.thread-composer {
+  flex-shrink: 0;
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  margin: 0 var(--sp-4) var(--sp-4);
+  padding: 6px;
+  border-radius: var(--r-xl);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  transition: all var(--dur) var(--ease);
+}
+
+.thread-composer:focus-within {
+  border-color: color-mix(in srgb, var(--lock-500) 55%, transparent);
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 3px color-mix(in srgb, var(--lock-500) 16%, transparent);
+}
+
+.thread-composer__input {
+  flex: 1;
+  min-width: 0;
+  max-height: 108px;
+  padding: 8px var(--sp-2);
+  background: none;
+  border: none;
+  resize: none;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.thread-composer__input::placeholder {
+  color: var(--text-3);
+}
+
+.thread-composer__send {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  background-image: var(--grad-lock);
+  color: #1a1204;
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.thread-composer__send:hover:not(:disabled) {
+  filter: brightness(1.08);
+  transform: scale(1.06);
+}
+
+.thread-composer__send:disabled {
+  background-image: none;
+  background: var(--surface-3);
+  color: var(--text-3);
+}
+
+@media (max-width: 860px) {
+  .thread-msgs {
+    padding: var(--sp-3);
+  }
+
+  .thread-composer {
+    margin: 0 var(--sp-3) var(--sp-3);
+  }
+}

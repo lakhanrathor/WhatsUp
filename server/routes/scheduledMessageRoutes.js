@@ -1,343 +1,223 @@
 const express = require("express");
 
+const ScheduledMessage = require("../models/ScheduledMessage");
+const {
+  applyEncryptedPayload,
+  forRecipient,
+  validateEncryptedPayload,
+} = require("../lib/envelope");
+
 const router = express.Router();
 
-const ScheduledMessage =
-require("../models/ScheduledMessage");
+function fail(res, error) {
+  console.error(error);
+  return res.status(500).json({ error: error.message });
+}
 
-/* Schedule Message */
+/* ---------------------------- schedule one ----------------------------- */
 
-router.post(
-"/schedule",
-async(req,res)=>{
+router.post("/schedule", async (req, res) => {
+  try {
+    const {
+      chatId,
+      senderId,
+      text,
+      visibilityType,
+      visibleTo,
+      scheduledFor,
+      encrypted,
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    } = req.body;
 
-try{
+    if (!chatId || !senderId || !scheduledFor) {
+      return res.status(400).json({ message: "Missing required fields." });
+    }
 
-const{
+    /* Sealed in the browser when queued, so nothing readable waits on the
+       server until delivery. */
+    if (encrypted) {
+      const problem = validateEncryptedPayload({
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+      });
+      if (problem) return res.status(400).json({ message: problem });
+    } else if (!text) {
+      return res.status(400).json({ message: "Missing required fields." });
+    }
 
-chatId,
-senderId,
-text,
-visibilityType,
-visibleTo,
-scheduledFor
+    const when = new Date(scheduledFor);
+    if (Number.isNaN(when.getTime())) {
+      return res.status(400).json({ message: "Invalid delivery time." });
+    }
 
-}=req.body;
+    const scheduledMessage = new ScheduledMessage({
+      chatId,
+      senderId,
+      // The model allows all | only | except.
+      visibilityType: visibilityType || "all",
+      visibleTo: visibleTo || [],
+      scheduledFor: when,
+      status: "scheduled",
+    });
 
-if(!chatId ||
-!senderId ||
-!text ||
-!scheduledFor){
+    if (encrypted) {
+      applyEncryptedPayload(scheduledMessage, {
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+        cryptoVersion,
+      });
+    } else {
+      scheduledMessage.text = text;
+    }
 
-return res.status(400).json({
+    await scheduledMessage.save();
 
-message:"Missing required fields."
-
+    return res.status(201).json({
+      message: "Message scheduled successfully.",
+      scheduledMessage: forRecipient(scheduledMessage, senderId),
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ------------------ everything a user has scheduled -------------------- */
 
-const scheduledMessage =
-new ScheduledMessage({
+router.get("/:userId", async (req, res) => {
+  try {
+    const messages = await ScheduledMessage.find({
+      senderId: req.params.userId,
+      status: "scheduled",
+    })
+      .sort({ scheduledFor: 1 })
+      .populate("chatId", "name type");
 
-chatId,
-
-senderId,
-
-text,
-
-visibilityType:
-visibilityType || "everyone",
-
-visibleTo:
-visibleTo || [],
-
-scheduledFor,
-
-status:"scheduled"
-
+    return res.json(messages.map((message) => forRecipient(message, req.params.userId)));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await scheduledMessage.save();
+/* ------------- what a user has scheduled in one chat ------------------- */
 
-res.status(201).json({
+router.get("/chat/:chatId/:userId", async (req, res) => {
+  try {
+    const messages = await ScheduledMessage.find({
+      chatId: req.params.chatId,
+      senderId: req.params.userId,
+      status: "scheduled",
+    }).sort({ scheduledFor: 1 });
 
-message:"Message scheduled successfully.",
-
-scheduledMessage
-
+    return res.json(messages.map((message) => forRecipient(message, req.params.userId)));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-catch(error){
+/* ---------------------------- reschedule ------------------------------- */
 
-console.log(error);
+router.put("/:id", async (req, res) => {
+  try {
+    const {
+      text,
+      scheduledFor,
+      visibilityType,
+      visibleTo,
+      encrypted,
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    } = req.body;
 
-res.status(500).json({
+    if (encrypted) {
+      const problem = validateEncryptedPayload({
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+      });
+      if (problem) return res.status(400).json({ message: problem });
+    }
 
-error:error.message
+    const pending = await ScheduledMessage.findOne({
+      _id: req.params.id,
+      status: "scheduled",
+    });
 
+    if (!pending) {
+      return res
+        .status(404)
+        .json({ message: "That scheduled message is no longer pending." });
+    }
+
+    if (scheduledFor !== undefined) {
+      const when = new Date(scheduledFor);
+      if (Number.isNaN(when.getTime())) {
+        return res.status(400).json({ message: "Invalid delivery time." });
+      }
+      pending.scheduledFor = when;
+    }
+
+    if (visibilityType !== undefined) pending.visibilityType = visibilityType;
+    if (visibleTo !== undefined) pending.visibleTo = visibleTo;
+
+    /* An edited body arrives re-sealed for the (possibly changed) audience. */
+    if (encrypted) {
+      applyEncryptedPayload(pending, {
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+        cryptoVersion,
+      });
+    } else if (text !== undefined) {
+      pending.text = text;
+      pending.encrypted = false;
+      pending.ciphertext = null;
+      pending.iv = null;
+      pending.ephemeralPublicKey = null;
+      pending.envelopes = undefined;
+      pending.cryptoVersion = 0;
+    }
+
+    await pending.save();
+
+    return res.json(forRecipient(pending, pending.senderId));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ------------------------------- cancel -------------------------------- */
 
-}
-);
+router.delete("/:id", async (req, res) => {
+  try {
+    // Cancelling (rather than hard-deleting) keeps a record and drops it from
+    // every "scheduled" query, so it disappears from the UI either way.
+    const cancelled = await ScheduledMessage.findByIdAndUpdate(
+      req.params.id,
+      { status: "cancelled" },
+      { new: true }
+    );
 
-/* Get My Scheduled Messages */
+    if (!cancelled) {
+      return res.status(404).json({ message: "Scheduled message not found." });
+    }
 
-router.get(
-"/:userId",
-async(req,res)=>{
-
-try{
-
-const messages =
-await ScheduledMessage.find({
-
-senderId:req.params.userId,
-
-status:"scheduled"
-
-})
-
-.sort({
-
-scheduledFor:1
-
-})
-
-.populate(
-
-"chatId",
-
-"name"
-
-);
-
-res.json(messages);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
+    return res.json({ message: "Scheduled message cancelled." });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
-
-}
-
-}
-);
-
-
-/* Cancel Scheduled Message */
-
-router.delete(
-"/:id",
-async(req,res)=>{
-
-try{
-
-await ScheduledMessage.findByIdAndUpdate(
-
-req.params.id,
-
-{
-
-status:"cancelled"
-
-}
-
-);
-
-res.json({
-
-message:"Cancelled"
-
-});
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-}
-);
-/* Get Scheduled Messages of a Chat */
-
-router.get(
-"/chat/:chatId/:userId",
-async(req,res)=>{
-
-try{
-
-const messages =
-await ScheduledMessage.find({
-
-chatId:req.params.chatId,
-
-senderId:req.params.userId,
-
-status:"scheduled"
-
-});
-
-res.json(messages);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-}
-);
-/* Get Scheduled Messages of Current Chat */
-
-router.get(
-"/chat/:chatId/:userId",
-async(req,res)=>{
-
-try{
-
-const messages =
-await ScheduledMessage.find({
-
-chatId:req.params.chatId,
-
-senderId:req.params.userId,
-
-status:"scheduled"
-
-})
-.sort({
-scheduledFor:1
-});
-
-res.json(messages);
-
-}
-catch(error){
-
-res.status(500).json({
-
-message:error.message
-
-});
-
-}
-
-}
-);
-/* Update Scheduled Message */
-
-router.put(
-"/:id",
-async(req,res)=>{
-
-try{
-
-const {
-
-text,
-
-scheduledFor,
-
-visibilityType,
-
-visibleTo
-
-}=req.body;
-
-const updated =
-await ScheduledMessage.findByIdAndUpdate(
-
-req.params.id,
-
-{
-
-text,
-
-scheduledFor,
-
-visibilityType,
-
-visibleTo
-
-},
-
-{
-
-new:true
-
-}
-
-);
-
-res.json(updated);
-
-}
-catch(error){
-
-res.status(500).json({
-
-message:error.message
-
-});
-
-}
-
-}
-);
-/* Delete Scheduled Message */
-
-router.delete(
-"/:id",
-async(req,res)=>{
-
-try{
-
-await ScheduledMessage.findByIdAndDelete(
-req.params.id
-);
-
-res.json({
-
-message:"Scheduled message deleted."
-
-});
-
-}
-catch(error){
-
-res.status(500).json({
-
-message:error.message
-
-});
-
-}
-
-}
-);
 
 module.exports = router;

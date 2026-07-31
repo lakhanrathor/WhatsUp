@@ -1,0 +1,70 @@
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import { ChatProvider } from "./context/ChatContext";
+import { DialogProvider } from "./context/DialogContext";
+import { SocketProvider } from "./context/SocketContext";
+import { ThemeProvider } from "./context/ThemeContext";
+import { ToastProvider } from "./context/ToastContext";
+import ChatApp from "./pages/ChatApp";
+import Login from "./pages/Login";
+import Signup from "./pages/Signup";
+
+function RequireAuth({ children }) {
+  const { user } = useAuth();
+  const location = useLocation();
+
+  if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+  return children;
+}
+
+function GuestOnly({ children }) {
+  const { user } = useAuth();
+  if (user) return <Navigate to="/" replace />;
+  return children;
+}
+
+export default function App() {
+  return (
+    <ThemeProvider>
+      <ToastProvider>
+        <DialogProvider>
+          <AuthProvider>
+            <BrowserRouter>
+              <Routes>
+                <Route
+                  path="/login"
+                  element={
+                    <GuestOnly>
+                      <Login />
+                    </GuestOnly>
+                  }
+                />
+                <Route
+                  path="/signup"
+                  element={
+                    <GuestOnly>
+                      <Signup />
+                    </GuestOnly>
+                  }
+                />
+                <Route
+                  path="/"
+                  element={
+                    <RequireAuth>
+                      <SocketProvider>
+                        <ChatProvider>
+                          <ChatApp />
+                        </ChatProvider>
+                      </SocketProvider>
+                    </RequireAuth>
+                  }
+                />
+                <Route path="*" element={<Navigate to="/" replace />} />
+              </Routes>
+            </BrowserRouter>
+          </AuthProvider>
+        </DialogProvider>
+      </ToastProvider>
+    </ThemeProvider>
+  );
+}

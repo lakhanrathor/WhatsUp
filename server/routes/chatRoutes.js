@@ -1,1585 +1,781 @@
-const express =
-require("express");
+const express = require("express");
 
-const router =
-express.Router();
+const Chat = require("../models/Chat");
+const Message = require("../models/Message");
+const Thread = require("../models/Thread");
+const ThreadMessage = require("../models/ThreadMessage");
+const { broadcastMessage, notifyChatChanged, idOf } = require("../lib/realtime");
+const {
+  applyEncryptedPayload,
+  forRecipient,
+  hasEnvelope,
+  isHiddenFor,
+  validateEncryptedPayload,
+} = require("../lib/envelope");
 
-const Chat =
-require("../models/Chat");
+const router = express.Router();
 
-const Message =
-require("../models/Message");
-/* Create Chat */
+/* ------------------------------ helpers -------------------------------- */
 
-router.post(
-"/create-chat",
-async(req,res)=>{
+/** publicKey travels with members so senders can address envelopes to them. */
+const MEMBER_FIELDS = "username email profilePic publicKey";
 
-try{
+/** Default and maximum number of messages returned per page. */
+const PAGE_SIZE = 50;
+const MAX_PAGE_SIZE = 200;
 
-const{
-type,
-name,
-members
-}=req.body;
+function withPopulate(query) {
+  return query
+    .populate("members", MEMBER_FIELDS)
+    .populate("activeMembers", MEMBER_FIELDS)
+    .populate("removedMembers.user", MEMBER_FIELDS)
+    .populate("admin", MEMBER_FIELDS);
+}
 
-const chat=
-new Chat({
+const loadChat = (chatId) => withPopulate(Chat.findById(chatId));
 
-type,
+function fail(res, error) {
+  console.error(error);
+  return res.status(500).json({ error: error.message });
+}
 
-name,
+/** Can this member see this message? Mirrors the client-side rule. */
+function canSee(message, userId) {
+  const senderId = idOf(message.senderId);
+  if (senderId === String(userId)) return true;
 
-members,
+  /* Encrypted messages carry their audience with them: holding an envelope is
+     what makes a message readable, so that is the authority. This also means a
+     member added to a group later simply never sees earlier messages, and a
+     selectively-visible message is hidden from non-recipients by cryptography
+     rather than by this filter. */
+  if (message.encrypted && message.envelopes?.length) {
+    return hasEnvelope(message, userId);
+  }
 
-activeMembers:members
+  const type = message.visibilityType;
+  if (!type || type === "all") return true;
 
+  const listed = (message.visibleTo || []).map(idOf);
+  if (type === "only") return listed.includes(String(userId));
+  if (type === "except") return !listed.includes(String(userId));
+  return true;
+}
+
+/** Everything that decides whether a message reaches a given member. */
+function isReadableBy(message, userId, removedAt) {
+  if (isHiddenFor(message, userId)) return false;
+  // Removed members keep history only up to the moment they left.
+  if (removedAt && message.createdAt > removedAt) return false;
+  return canSee(message, userId);
+}
+
+/**
+ * Delete the private threads hanging off deleted content, and their replies.
+ *
+ * A thread is reachable only through its parent message, so leaving it behind
+ * when that message (or its whole chat) is deleted strands it permanently —
+ * invisible in the UI but accumulating in the database forever.
+ */
+async function purgeThreads({ chatIds, messageIds }) {
+  const or = [];
+  if (chatIds?.length) or.push({ parentChat: { $in: chatIds } });
+  if (messageIds?.length) or.push({ parentMessage: { $in: messageIds } });
+  if (!or.length) return;
+
+  const stranded = await Thread.find({ $or: or }).select("_id");
+  if (!stranded.length) return;
+
+  const ids = stranded.map((thread) => thread._id);
+  await ThreadMessage.deleteMany({ threadId: { $in: ids } });
+  await Thread.deleteMany({ _id: { $in: ids } });
+}
+
+function removalCutoff(chat, userId) {
+  const removed = (chat.removedMembers || []).find(
+    (member) => idOf(member.user) === String(userId)
+  );
+  return removed ? removed.removedAt : null;
+}
+
+/* ---------------------------- create chat ------------------------------ */
+
+router.post("/create-chat", async (req, res) => {
+  try {
+    const { type, name, members } = req.body;
+
+    const chat = new Chat({ type, name, members, activeMembers: members });
+    await chat.save();
+
+    const created = await loadChat(chat._id);
+    notifyChatChanged(req.app.get("io"), created);
+
+    return res.status(201).json(created);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await chat.save();
+/* -------------------------- private (1:1) chat ------------------------- */
 
-const createdChat=
-await Chat.findById(chat._id)
-.populate(
-"members",
-"username email"
-)
-.populate(
-"activeMembers",
-"username email"
-)
-.populate(
-"admin",
-"username"
-);
+router.post("/private-chat", async (req, res) => {
+  try {
+    const { user1, user2 } = req.body;
 
-res.status(201)
-.json(createdChat);
+    if (!user1 || !user2) {
+      return res.status(400).json({ message: "Two users are required." });
+    }
 
-}
-catch(error){
+    const existing = await Chat.findOne({
+      type: "private",
+      members: { $all: [user1, user2] },
+    });
 
-console.log(error);
+    if (existing) {
+      // Un-hide the conversation for both participants.
+      existing.hiddenFor = (existing.hiddenFor || []).filter(
+        (id) => idOf(id) !== String(user1) && idOf(id) !== String(user2)
+      );
+      await existing.save();
 
-res.status(500)
-.json({
-error:error.message
+      const updated = await loadChat(existing._id);
+      notifyChatChanged(req.app.get("io"), updated);
+      return res.json(updated);
+    }
+
+    const chat = new Chat({
+      type: "private",
+      name: "Private Chat",
+      members: [user1, user2],
+      activeMembers: [user1, user2],
+    });
+    await chat.save();
+
+    const created = await loadChat(chat._id);
+    notifyChatChanged(req.app.get("io"), created);
+
+    return res.status(201).json(created);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-
-}
-);
-/* Create Private Chat */
-
-router.post(
-"/private-chat",
-async(req,res)=>{
-
-try{
-
-const{
-user1,
-user2
-}=req.body;
-
-/* Check Existing Chat */
-
-let chat=
-await Chat.findOne({
-
-type:"private",
-
-members:{
-$all:[
-user1,
-user2
-]
-}
-
-})
-.populate(
-"members",
-"username email"
-)
-.populate(
-"activeMembers",
-"username email"
-)
-.populate(
-"admin",
-"username"
-);
-
-if(chat){
-
-chat.hiddenFor=
-(chat.hiddenFor||[]).filter(
-
-id=>
-
-id.toString()!==user1.toString()
-
-&&
-
-id.toString()!==user2.toString()
-
-);
-
-await chat.save();
-
-const updatedChat=
-await Chat.findById(chat._id)
-.populate(
-"members",
-"username email"
-)
-.populate(
-"activeMembers",
-"username email"
-)
-.populate(
-"admin",
-"username"
-);
-
-return res.json(updatedChat);
-
-}
-
-/* Create New Chat */
-
-chat=
-new Chat({
-
-type:"private",
-
-name:"Private Chat",
-
-members:[
-user1,
-user2
-],
-
-activeMembers:[
-user1,
-user2
-]
-
-});
-
-await chat.save();
-
-const createdChat=
-await Chat.findById(chat._id)
-.populate(
-"members",
-"username email"
-)
-.populate(
-"activeMembers",
-"username email"
-)
-.populate(
-"admin",
-"username"
-);
-
-res.status(201)
-.json(createdChat);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Send Message */
-
-router.post(
-"/send-message",
-async(req,res)=>{
-
-try{
-
-const{
-chatId,
-senderId,
-text,
-visibilityType,
-visibleTo
-}=req.body;
-/* Check Messaging Permission */
-
-const currentChat =
-await Chat.findById(chatId);
-
-if(!currentChat){
-
-return res.status(404).json({
-
-message:"Group not found"
-
-});
-
-}
-
-if(currentChat.type==="group"){
-
-const permission =
-currentChat.messagingPermission || {
-
-mode:"everyone",
-
-allowedMembers:[],
-
-blockedMembers:[]
-
-};
-
-/* Everyone */
-
-if(permission.mode==="everyone"){
-
-// Allow
-
-}
-
-/* Only Admins */
-
-else if(permission.mode==="admins"){
-
-if(currentChat.admin.toString()!==senderId.toString()){
-
-return res.status(403).json({
-
-message:"Only admins can send messages."
-
-});
-
-}
-
-}
-
-/* Only Selected Members */
-
-else if(permission.mode==="only"){
-
-const allowed =
-
-permission.allowedMembers.some(
-
-id=>id.toString()===senderId.toString()
-
-);
-
-const isAdmin =
-
-currentChat.admin.toString()===senderId.toString();
-
-if(!allowed && !isAdmin){
-
-return res.status(403).json({
-
-message:"You are not allowed to send messages."
-
-});
-
-}
-
-}
-
-/* Everyone Except */
-
-else if(permission.mode==="except"){
-
-const blocked =
-
-permission.blockedMembers.some(
-
-id=>id.toString()===senderId.toString()
-
-);
-
-const isAdmin =
-
-currentChat.admin.toString()===senderId.toString();
-
-if(blocked && !isAdmin){
-
-return res.status(403).json({
-
-message:"You are blocked from sending messages."
-
-});
-
-}
-
-}
-
-}
-
-const chat=
-await Chat.findById(chatId);
-
-if(!chat){
-
-return res.status(404).json({
-message:"Chat not found"
-});
-
-}
-
-/* Check if sender is still an active member */
-
-if(chat.type==="group"){
-
-const allowed=
-chat.activeMembers.some(
-
-id=>
-
-id.toString()===senderId.toString()
-
-);
-
-if(!allowed){
-
-return res.status(403).json({
-
-message:"You are no longer a participant in this group."
-
-});
-
-}
-
-}
-
-/* Create Message */
-
-const message=
-new Message({
-
-chatId,
-
-senderId,
-
-text,
-
-visibilityType,
-
-visibleTo,
-
-status: "sent"
-
-});
-
-await message.save();
-chat.lastMessage = message._id;
-await chat.save();
-
-// Increase unread count for everyone except the sender
-chat.members.forEach(member => {
-
-    if(member.toString() !== senderId){
-
-        const current =
-        chat.unreadCounts.get(member.toString()) || 0;
-
-        chat.unreadCounts.set(
-            member.toString(),
-            current + 1
+/* ---------------------------- send message ----------------------------- */
+
+router.post("/send-message", async (req, res) => {
+  try {
+    const {
+      chatId,
+      senderId,
+      text,
+      visibilityType,
+      visibleTo,
+      encrypted,
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    } = req.body;
+
+    if (!chatId || !senderId) {
+      return res.status(400).json({ message: "chatId and senderId are required." });
+    }
+
+    /* Either an end-to-end encrypted payload, or plaintext. */
+    if (encrypted) {
+      const problem = validateEncryptedPayload({
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+      });
+      if (problem) return res.status(400).json({ message: problem });
+    } else if (!text || !String(text).trim()) {
+      return res.status(400).json({ message: "chatId, senderId and text are required." });
+    }
+
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Chat not found" });
+
+    if (chat.type === "group") {
+      const isAdmin = idOf(chat.admin) === String(senderId);
+
+      /* Still a participant? */
+      const stillMember = (chat.activeMembers || []).some(
+        (id) => idOf(id) === String(senderId)
+      );
+      if (!stillMember) {
+        return res
+          .status(403)
+          .json({ message: "You are no longer a participant in this group." });
+      }
+
+      /* Messaging permissions */
+      const permission = chat.messagingPermission || { mode: "everyone" };
+
+      if (permission.mode === "admins" && !isAdmin) {
+        return res.status(403).json({ message: "Only admins can send messages." });
+      }
+
+      if (permission.mode === "only" && !isAdmin) {
+        const allowed = (permission.allowedMembers || []).some(
+          (id) => idOf(id) === String(senderId)
         );
+        if (!allowed) {
+          return res
+            .status(403)
+            .json({ message: "You are not allowed to send messages in this group." });
+        }
+      }
 
+      if (permission.mode === "except" && !isAdmin) {
+        const blocked = (permission.blockedMembers || []).some(
+          (id) => idOf(id) === String(senderId)
+        );
+        if (blocked) {
+          return res
+            .status(403)
+            .json({ message: "An admin has muted you in this group." });
+        }
+      }
     }
 
+    const message = new Message({
+      chatId,
+      senderId,
+      visibilityType: visibilityType || "all",
+      visibleTo: visibleTo || [],
+      status: "sent",
+    });
+
+    if (encrypted) {
+      applyEncryptedPayload(message, {
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+        cryptoVersion,
+      });
+    } else {
+      message.text = text;
+    }
+
+    await message.save();
+
+    /* Bump unread counts for everyone but the sender. */
+    (chat.members || []).forEach((member) => {
+      const memberId = idOf(member);
+      if (memberId === String(senderId)) return;
+      const current = chat.unreadCounts.get(memberId) || 0;
+      chat.unreadCounts.set(memberId, current + 1);
+    });
+
+    chat.lastMessage = message._id;
+    chat.updatedAt = new Date();
+    // A new message brings the conversation back for anyone who removed it.
+    chat.hiddenFor = [];
+    await chat.save();
+
+    const created = await Message.findById(message._id).populate("senderId", MEMBER_FIELDS);
+
+    /* `chat` already holds the member ids the fan-out needs, so there is no
+       second populated read here — only the sender is populated, above. */
+    broadcastMessage(req.app.get("io"), chat, created, created.senderId);
+
+    // The sender gets their own envelope back so their copy renders immediately.
+    return res.status(201).json(forRecipient(created, senderId));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-chat.lastMessage = message._id;
+/* -------------------------- message status ----------------------------- */
 
-chat.updatedAt = new Date();
+router.put("/message-status", async (req, res) => {
+  try {
+    const { messageId, status } = req.body;
 
-await chat.save();
+    const message = await Message.findByIdAndUpdate(
+      messageId,
+      { status },
+      { new: true }
+    ).populate("senderId", MEMBER_FIELDS);
 
-/* Restore hidden chat when new message arrives */
-
-await Chat.updateOne(
-
-{_id:chatId},
-
-{
-
-$set:{
-
-hiddenFor:[]
-
-}
-
-}
-
-);
-
-
-/* Return populated message */
-
-const createdMessage=
-await Message.findById(message._id)
-.populate(
-"senderId",
-"username"
-);
-
-return res.status(201)
-.json(createdMessage);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
+    return res.json(message);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-
-}
-);
-/* Update Message Status */
-
-router.put(
-"/message-status",
-async (req,res)=>{
-
-try{
-
-const { messageId, status } = req.body;
-
-const message =
-await Message.findByIdAndUpdate(
-
-messageId,
-
-{ status },
-
-{ new:true }
-
-).populate("senderId","username");
-
-res.json(message);
-
-}
-
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-});
-/* Get Messages */
-
-router.get(
-"/messages/:chatId",
-async(req,res)=>{
-
-try{
-
-const userId=
-req.query.userId;
-
-const chat=
-await Chat.findById(
-req.params.chatId
-);
-
-if(!chat){
-
-return res.status(404).json({
-message:"Chat not found"
-});
-
-}
-
-const removed=
-chat.removedMembers.find(
-
-member=>
-
-member.user.toString()===userId.toString()
-
-);
-
-const messages=
-await Message.find({
-
-chatId:req.params.chatId
-
-})
-.populate(
-"senderId",
-"username"
-)
-.sort({
-
-updatedAt:-1
-
-});
-
-const filtered=
-messages.filter(msg=>{
-
-/* Hidden Message */
-
-if(
-
-msg.hiddenFor &&
-
-msg.hiddenFor.some(
-
-id=>
-
-id.toString()===userId.toString()
-
-)
-
-){
-
-return false;
-
-}
-
-/* Removed Member */
-
-if(
-
-removed &&
-
-msg.createdAt>removed.removedAt
-
-){
-
-return false;
-
-}
-
-/* Public Message */
-
-if(
-
-!msg.visibilityType ||
-
-msg.visibilityType==="all"
-
-){
-
-return true;
-
-}
-
-/* Sender Always Sees */
-
-if(
-
-msg.senderId &&
-
-msg.senderId._id.toString()===userId.toString()
-
-){
-
-return true;
-
-}
-
-const visibleTo=
-(msg.visibleTo||[]).map(
-id=>id.toString()
-);
-
-/* Only Share With */
-
-if(
-
-msg.visibilityType==="only"
-
-){
-
-return visibleTo.includes(
-userId.toString()
-);
-
-}
-
-/* Everyone Except */
-
-if(
-
-msg.visibilityType==="except"
-
-){
-
-return !visibleTo.includes(
-userId.toString()
-);
-
-}
-
-return true;
-
-});
-
-res.json(filtered);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Get All Chats */
-
-router.get(
-"/all",
-async(req,res)=>{
-
-try{
-
-const chats=
-await Chat.find()
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"activeMembers",
-"username email"
-)
-
-.populate(
-"removedMembers.user",
-"username email"
-)
-
-.populate(
-"admin",
-"username"
-
-)
-
-.sort({
-
-updatedAt:-1
-
-});
-
-res.json(chats);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-}
-);
-/* Get User Chats */
-
-router.get(
-"/user/:userId",
-async(req,res)=>{
-
-try{
-
-const userId=req.params.userId;
-
-const chats = await Chat.find({
-
-$or:[
-
-{
-type:"private",
-members:userId
-},
-
-{
-type:"group",
-$or:[
-    {activeMembers:userId},
-    {"removedMembers.user":userId}
-]
-}
-
-],
-
-hiddenFor:{
-$ne:userId
-}
-
-})
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"activeMembers",
-"username email"
-)
-
-.populate(
-"removedMembers.user",
-"username email"
-)
-
-.populate(
-"admin",
-"username"
-)
-.populate("lastMessage","text createdAt")
-
-.sort({
-
-createdAt:-1
-
-});
-
-const updatedChats = [];
-
-for (const chatDoc of chats) {
-
-    const chat = chatDoc.toObject();
-
-    chat.unreadCounts =
-    Object.fromEntries(
-        chat.unreadCounts || []
+/* --------------------------- get messages ------------------------------ */
+
+/**
+ * Newest page first, oldest-to-newest within the page.
+ *
+ * Paginated so a long conversation doesn't ship its entire history on every
+ * open: pass `before` (an ISO timestamp from the previous `cursor`) to walk
+ * backwards. Visibility is applied after the query, so the window fetched is
+ * deliberately larger than the page to reduce the chance of a short page.
+ */
+router.get("/messages/:chatId", async (req, res) => {
+  try {
+    const { userId, before } = req.query;
+    if (!userId) return res.status(400).json({ message: "userId is required." });
+
+    const pageSize = Math.min(
+      Math.max(parseInt(req.query.limit, 10) || PAGE_SIZE, 1),
+      MAX_PAGE_SIZE
     );
-    const messages =
-await Message.find({
 
-    chatId: chat._id,
+    const chat = await Chat.findById(req.params.chatId);
+    if (!chat) return res.status(404).json({ message: "Chat not found" });
 
-    hiddenFor:{
-        $ne:userId
+    const query = { chatId: req.params.chatId };
+    if (before) {
+      const cursor = new Date(before);
+      if (!Number.isNaN(cursor.getTime())) query.createdAt = { $lt: cursor };
     }
 
-})
-.sort({
+    const window = pageSize * 2 + 10;
+    const raw = await Message.find(query)
+      .populate("senderId", MEMBER_FIELDS)
+      .sort({ createdAt: -1 })
+      .limit(window);
 
-    createdAt:-1
+    const cutoff = removalCutoff(chat, userId);
+    const visible = raw.filter((message) => isReadableBy(message, userId, cutoff));
 
+    const page = visible.slice(0, pageSize); // newest-first at this point
+    const oldest = page.length ? page[page.length - 1] : null;
+
+    return res.json({
+      messages: page.reverse().map((message) => forRecipient(message, userId)),
+      hasMore: raw.length >= window || visible.length > pageSize,
+      cursor: oldest ? oldest.createdAt : null,
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-chat.lastMessage = null;
+/* ----------------------------- all chats ------------------------------- */
 
-for(const msg of messages){
+router.get("/all", async (req, res) => {
+  try {
+    const chats = await withPopulate(Chat.find()).sort({ updatedAt: -1 });
+    return res.json(chats);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
-    let visible = true;
+/* --------------------------- chats of a user --------------------------- */
 
-    if(msg.visibilityType === "only"){
+router.get("/user/:userId", async (req, res) => {
+  try {
+    const { userId } = req.params;
 
-        const allowed =
-        (msg.visibleTo || [])
-        .map(id => id.toString());
+    const chats = await withPopulate(
+      Chat.find({
+        $or: [
+          { type: "private", members: userId },
+          {
+            type: "group",
+            $or: [{ activeMembers: userId }, { "removedMembers.user": userId }],
+          },
+        ],
+        hiddenFor: { $ne: userId },
+      })
+    )
+      /* The denormalised pointer usually *is* this user's preview, which avoids
+         a per-chat message scan. */
+      .populate({
+        path: "lastMessage",
+        populate: { path: "senderId", select: "username profilePic" },
+      })
+      .sort({ updatedAt: -1 });
 
-        if(
-            msg.senderId.toString() !== userId &&
-            !allowed.includes(userId.toString())
-        ){
+    const result = [];
 
-            visible = false;
+    for (const chatDoc of chats) {
+      const chat = chatDoc.toObject();
+      chat.unreadCounts = Object.fromEntries(chat.unreadCounts || []);
 
-        }
+      const cutoff = removalCutoff(chatDoc, userId);
+      let preview = chatDoc.lastMessage;
 
+      /* Fast path: the chat's newest message is one this user may read. */
+      if (!preview || !isReadableBy(preview, userId, cutoff)) {
+        /* Slow path, only for users whose newest visible message isn't the
+           chat's newest — e.g. the last message was restricted away from them. */
+        // eslint-disable-next-line no-await-in-loop
+        const recent = await Message.find({
+          chatId: chat._id,
+          hiddenFor: { $ne: userId },
+        })
+          .populate("senderId", "username profilePic")
+          .sort({ createdAt: -1 })
+          .limit(200);
+
+        preview = recent.find((message) => isReadableBy(message, userId, cutoff)) || null;
+      }
+
+      chat.lastMessage = preview ? forRecipient(preview, userId) : null;
+      result.push(chat);
     }
 
-    else if(msg.visibilityType === "except"){
+    /* Newest activity first. */
+    result.sort((a, b) => {
+      const aTime = new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0);
+      const bTime = new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0);
+      return bTime - aTime;
+    });
 
-        const blocked =
-        (msg.visibleTo || [])
-        .map(id => id.toString());
+    return res.json(result);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
-        if(
-            blocked.includes(userId.toString()) &&
-            msg.senderId.toString() !== userId
-        ){
+/* ---------------------------- mark as read ----------------------------- */
 
-            visible = false;
+router.put("/read/:chatId/:userId", async (req, res) => {
+  try {
+    const { chatId, userId } = req.params;
 
-        }
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Chat not found" });
 
+    chat.unreadCounts.set(String(userId), 0);
+    await chat.save();
+
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ---------------------------- create group ----------------------------- */
+
+router.post("/group-chat", async (req, res) => {
+  try {
+    const { name, members, admin } = req.body;
+
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ message: "A group name is required." });
+    }
+    if (!admin) return res.status(400).json({ message: "An admin is required." });
+
+    const uniqueMembers = Array.from(new Set([...(members || []), admin].map(String)));
+
+    const chat = new Chat({
+      type: "group",
+      name: String(name).trim(),
+      members: uniqueMembers,
+      activeMembers: uniqueMembers,
+      removedMembers: [],
+      admin,
+    });
+    await chat.save();
+
+    const created = await loadChat(chat._id);
+    notifyChatChanged(req.app.get("io"), created);
+
+    return res.status(201).json(created);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* --------------------------- delete messages --------------------------- */
+
+router.delete("/messages", async (req, res) => {
+  try {
+    const { messageIds } = req.body;
+    if (!messageIds?.length) {
+      return res.status(400).json({ message: "messageIds are required." });
     }
 
-    if(visible){
+    const first = await Message.findById(messageIds[0]).select("chatId");
+    await Message.deleteMany({ _id: { $in: messageIds } });
+    // A restricted message may have a private thread attached to it.
+    await purgeThreads({ messageIds });
 
-        chat.lastMessage = msg;
-
-        break;
-
+    if (first?.chatId) {
+      const chat = await Chat.findById(first.chatId);
+      if (chat) {
+        // The last message may have just been deleted — recompute it.
+        const newest = await Message.findOne({ chatId: chat._id }).sort({ createdAt: -1 });
+        chat.lastMessage = newest ? newest._id : null;
+        await chat.save();
+        notifyChatChanged(req.app.get("io"), chat);
+      }
     }
 
-}
-    updatedChats.push(chat);
-
-}
-res.json(updatedChats);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ---------------------------- delete chats ----------------------------- */
 
-}
-);
-router.put(
-"/read/:chatId/:userId",
-async(req,res)=>{
+router.delete("/chats", async (req, res) => {
+  try {
+    const { chatIds } = req.body;
 
-try{
+    await Chat.deleteMany({ _id: { $in: chatIds } });
+    await Message.deleteMany({ chatId: { $in: chatIds } });
+    await purgeThreads({ chatIds });
 
-const { chatId, userId } = req.params;
-
-const chat =
-await Chat.findById(chatId);
-
-if(!chat){
-
-return res.status(404).json({
-message:"Chat not found"
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ----------------------- hide chats (per user) ------------------------- */
 
-chat.unreadCounts.set(userId,0);
+router.put("/hide-chats", async (req, res) => {
+  try {
+    const { chatIds, userId } = req.body;
+    if (!chatIds?.length || !userId) {
+      return res.status(400).json({ message: "chatIds and userId are required." });
+    }
 
-await chat.save();
+    await Chat.updateMany(
+      { _id: { $in: chatIds } },
+      { $addToSet: { hiddenFor: userId } }
+    );
+    await Message.updateMany(
+      { chatId: { $in: chatIds } },
+      { $addToSet: { hiddenFor: userId } }
+    );
 
-res.json({
-success:true
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-catch(error){
+router.put("/hide-chat-for-user", async (req, res) => {
+  try {
+    const { chatId, userId } = req.body;
 
-console.log(error);
+    await Chat.updateOne({ _id: chatId }, { $addToSet: { hiddenFor: userId } });
+    await Message.updateMany({ chatId }, { $addToSet: { hiddenFor: userId } });
 
-res.status(500).json({
-error:error.message
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ---------------------------- rename group ----------------------------- */
 
-});
-/* Create Group */
+router.put("/rename-group", async (req, res) => {
+  try {
+    const { chatId, name, adminId } = req.body;
 
-router.post(
-"/group-chat",
-async(req,res)=>{
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ message: "A group name is required." });
+    }
 
-try{
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
 
-const{
-name,
-members,
-admin
-}=req.body;
+    if (adminId && idOf(chat.admin) !== String(adminId)) {
+      return res.status(403).json({ message: "Only the admin can rename this group." });
+    }
 
-const chat=
-new Chat({
+    chat.name = String(name).trim();
+    await chat.save();
 
-type:"group",
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated);
 
-name,
-
-members,
-
-activeMembers:members,
-
-removedMembers:[],
-
-admin
-
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await chat.save();
+/* --------------------- messaging permissions --------------------------- */
 
-const createdChat=
-await Chat.findById(chat._id)
+router.put("/update-message-permission", async (req, res) => {
+  try {
+    const { chatId, adminId, mode, members = [] } = req.body;
 
-.populate(
-"members",
-"username email"
-)
+    const allowedModes = ["everyone", "admins", "only", "except"];
+    if (!allowedModes.includes(mode)) {
+      return res.status(400).json({ message: "Unknown permission mode." });
+    }
 
-.populate(
-"activeMembers",
-"username email"
-)
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
 
-.populate(
-"removedMembers.user",
-"username email"
-)
+    if (idOf(chat.admin) !== String(adminId)) {
+      return res
+        .status(403)
+        .json({ message: "Only the admin can change messaging permissions." });
+    }
 
-.populate(
-"admin",
-"username"
-);
+    chat.messagingPermission.mode = mode;
+    chat.messagingPermission.allowedMembers = mode === "only" ? members : [];
+    chat.messagingPermission.blockedMembers = mode === "except" ? members : [];
+    await chat.save();
 
-res.status(201)
-.json(createdChat);
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated);
 
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ----------------------------- add member ------------------------------ */
 
-}
-);
-/* Delete Messages */
+router.put("/add-member", async (req, res) => {
+  try {
+    const { chatId, memberId, adminId } = req.body;
 
-router.delete(
-"/messages",
-async(req,res)=>{
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
 
-try{
+    if (idOf(chat.admin) !== String(adminId)) {
+      return res.status(403).json({ message: "Only the admin can add members." });
+    }
 
-const{
-messageIds
-}=req.body;
+    await Chat.updateOne(
+      { _id: chatId },
+      {
+        $addToSet: { members: memberId, activeMembers: memberId },
+        $pull: { removedMembers: { user: memberId }, hiddenFor: memberId },
+      }
+    );
 
-await Message.deleteMany({
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated, [memberId]);
 
-_id:{
-$in:messageIds
-}
-
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-res.json({
-success:true
+/* ---------------------------- remove member ---------------------------- */
+
+router.put("/remove-member", async (req, res) => {
+  try {
+    const { chatId, memberId, adminId } = req.body;
+
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
+
+    if (idOf(chat.admin) !== String(adminId)) {
+      return res.status(403).json({ message: "Only the admin can remove members." });
+    }
+    if (idOf(chat.admin) === String(memberId)) {
+      return res.status(400).json({ message: "The admin can't remove themselves." });
+    }
+
+    const alreadyRemoved = (chat.removedMembers || []).some(
+      (member) => idOf(member.user) === String(memberId)
+    );
+    if (!alreadyRemoved) {
+      chat.removedMembers.push({ user: memberId, removedAt: new Date() });
+    }
+
+    chat.activeMembers = chat.activeMembers.filter(
+      (member) => idOf(member) !== String(memberId)
+    );
+    await chat.save();
+
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated, [memberId]);
+
+    return res.status(200).json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-catch(error){
+/* ---------------------------- leave group ------------------------------ */
 
-console.log(error);
+router.put("/leave-group", async (req, res) => {
+  try {
+    const { chatId, userId } = req.body;
 
-res.status(500).json({
-error:error.message
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
+    if (chat.type !== "group") {
+      return res.status(400).json({ message: "You can only leave group chats." });
+    }
+
+    const isMember = (chat.activeMembers || []).some(
+      (member) => idOf(member) === String(userId)
+    );
+    if (!isMember) {
+      return res.status(400).json({ message: "You're not a member of this group." });
+    }
+
+    const alreadyRemoved = (chat.removedMembers || []).some(
+      (member) => idOf(member.user) === String(userId)
+    );
+    if (!alreadyRemoved) {
+      chat.removedMembers.push({ user: userId, removedAt: new Date() });
+    }
+
+    chat.activeMembers = chat.activeMembers.filter(
+      (member) => idOf(member) !== String(userId)
+    );
+
+    /* Hand the admin role to a remaining member so the group stays manageable. */
+    if (idOf(chat.admin) === String(userId) && chat.activeMembers.length > 0) {
+      chat.admin = chat.activeMembers[0];
+    }
+
+    await chat.save();
+
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated, [userId]);
+
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ---------------------------- delete group ----------------------------- */
 
-}
-);
-/* Delete Chats */
+router.delete("/group/:chatId", async (req, res) => {
+  try {
+    const { chatId } = req.params;
+    const { adminId } = req.body;
 
-router.delete(
-"/chats",
-async(req,res)=>{
+    const chat = await Chat.findById(chatId);
+    if (!chat) return res.status(404).json({ message: "Group not found" });
+    if (chat.type !== "group") {
+      return res.status(400).json({ message: "That isn't a group chat." });
+    }
+    if (idOf(chat.admin) !== String(adminId)) {
+      return res.status(403).json({ message: "Only the admin can delete this group." });
+    }
 
-try{
+    const memberIds = (chat.members || []).map(idOf);
 
-const{
-chatIds
-}=req.body;
+    await Message.deleteMany({ chatId });
+    await purgeThreads({ chatIds: [chat._id] });
+    await Chat.deleteOne({ _id: chatId });
 
-await Chat.deleteMany({
+    notifyChatChanged(req.app.get("io"), { _id: chatId, members: memberIds });
 
-_id:{
-$in:chatIds
-}
-
+    return res.json({ success: true });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await Message.deleteMany({
-
-chatId:{
-$in:chatIds
-}
-
-});
-
-res.json({
-success:true
-});
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Hide Chats */
-
-router.put(
-"/hide-chats",
-async(req,res)=>{
-
-try{
-
-const{
-chatIds,
-userId
-}=req.body;
-
-await Chat.updateMany(
-
-{
-
-_id:{
-$in:chatIds
-}
-
-},
-
-{
-
-$addToSet:{
-hiddenFor:userId
-}
-
-}
-
-);
-
-await Message.updateMany(
-
-{
-
-chatId:{
-$in:chatIds
-}
-
-},
-
-{
-
-$addToSet:{
-hiddenFor:userId
-}
-
-}
-
-);
-
-res.json({
-success:true
-});
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Hide Single Chat */
-
-router.put(
-"/hide-chat-for-user",
-async(req,res)=>{
-
-try{
-
-const{
-chatId,
-userId
-}=req.body;
-
-await Chat.updateOne(
-
-{
-
-_id:chatId
-
-},
-
-{
-
-$addToSet:{
-hiddenFor:userId
-}
-
-}
-
-);
-
-await Message.updateMany(
-
-{
-
-chatId
-
-},
-
-{
-
-$addToSet:{
-hiddenFor:userId
-}
-
-}
-
-);
-
-res.json({
-success:true
-});
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Rename Group */
-
-router.put(
-"/rename-group",
-async(req,res)=>{
-
-try{
-
-const{
-chatId,
-name
-}=req.body;
-
-await Chat.findByIdAndUpdate(
-
-chatId,
-
-{
-name
-}
-
-);
-
-const chat=
-await Chat.findById(chatId)
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"activeMembers",
-"username email"
-)
-
-.populate(
-"removedMembers.user",
-"username email"
-)
-
-.populate(
-"admin",
-"username"
-);
-
-res.json(chat);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-
-/* Update Messaging Permission */
-
-router.put(
-"/update-message-permission",
-async(req,res)=>{
-
-try{
-    console.log("UPDATE MESSAGE PERMISSION");
-console.log(req.body);
-
-const{
-
-chatId,
-adminId,
-mode,
-members=[]
-
-}=req.body;
-
-/* Find Chat */
-
-const chat=
-await Chat.findById(chatId);
-
-if(!chat){
-
-return res.status(404).json({
-
-message:"Group not found"
-
-});
-
-}
-
-/* Verify Admin */
-
-if(chat.admin.toString()!==adminId.toString()){
-
-return res.status(403).json({
-
-message:"Only admin can change messaging permissions."
-
-});
-
-}
-
-/* Save Permission */
-
-chat.messagingPermission.mode=mode;
-
-if(mode==="only"){
-
-chat.messagingPermission.allowedMembers=members;
-
-chat.messagingPermission.blockedMembers=[];
-
-}
-
-else if(mode==="except"){
-
-chat.messagingPermission.blockedMembers=members;
-
-chat.messagingPermission.allowedMembers=[];
-
-}
-
-else{
-
-chat.messagingPermission.allowedMembers=[];
-
-chat.messagingPermission.blockedMembers=[];
-
-}
-
-await chat.save();
-
-/* Return Updated Chat */
-
-const updatedChat=
-await Chat.findById(chatId)
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"admin",
-"username email"
-)
-
-.populate(
-"messagingPermission.allowedMembers",
-"username email"
-)
-
-.populate(
-"messagingPermission.blockedMembers",
-"username email"
-);
-
-res.json(updatedChat);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-}
-);
-
-/* Add Member */
-
-router.put(
-"/add-member",
-async(req,res)=>{
-
-try{
-
-const{
-chatId,
-memberId,
-adminId
-}=req.body;
-
-await Chat.updateOne(
-
-{
-_id:chatId
-},
-
-{
-
-$addToSet:{
-
-members:memberId,
-
-activeMembers:memberId
-
-},
-
-$pull:{
-
-removedMembers:{
-
-user:memberId
-
-}
-
-}
-
-}
-
-);
-
-const chat=
-await Chat.findById(chatId)
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"activeMembers",
-"username email"
-)
-
-.populate(
-"removedMembers.user",
-"username email"
-)
-
-.populate(
-"admin",
-"username"
-);
-
-res.json(chat);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
-/* Remove Member */
-
-router.put(
-"/remove-member",
-async(req,res)=>{
-
-try{
-
-const{
-chatId,
-memberId,
-adminId
-}=req.body;
-
-
-/* Find Group */
-
-const chat=
-await Chat.findById(chatId);
-
-
-if(!chat){
-
-return res.status(404).json({
-message:"Group not found"
-});
-
-}
-
-/* Check Admin */
-
-if(chat.admin.toString()!==adminId.toString()){
-
-return res.status(403).json({
-message:"Only admin can remove members."
-});
-
-}
-
-/* Admin cannot remove themselves */
-
-if(chat.admin.toString()===memberId.toString()){
-
-return res.status(400).json({
-message:"Admin cannot remove themselves."
-});
-
-}
-
-/* Already removed? */
-
-const alreadyRemoved = chat.removedMembers.find(
-    member => String(member.user) === String(memberId)
-);
-
-if(!alreadyRemoved){
-
-chat.removedMembers.push({
-
-user:memberId,
-
-removedAt:new Date()
-
-});
-
-}
-
-/* Remove from active members only */
-
-chat.activeMembers=
-chat.activeMembers.filter(
-
-member=>
-
-member.toString()!==memberId.toString()
-
-);
-
-await chat.save();
-
-/* Return updated group */
-
-const updatedChat=
-await Chat.findById(chatId)
-
-.populate(
-"members",
-"username email"
-)
-
-.populate(
-"activeMembers",
-"username email"
-)
-
-.populate(
-"removedMembers.user",
-"username email"
-)
-
-.populate(
-"admin",
-"username email"
-);
-
-res.status(200).json(updatedChat);
-
-}
-catch(error){
-
-console.log(error);
-
-res.status(500).json({
-error:error.message
-});
-
-}
-
-}
-);
 module.exports = router;

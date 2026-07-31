@@ -1,6 +1,11 @@
 const mongoose =
 require("mongoose");
 
+const {
+  ENCRYPTED_FIELDS,
+  bodyRequired
+} = require("../lib/envelope");
+
 const messageSchema =
 new mongoose.Schema({
 
@@ -18,10 +23,19 @@ ref:"User",
 required:true
 },
 
+/**
+ * Plaintext body. Required only for unencrypted messages — end-to-end
+ * encrypted ones carry `ciphertext` instead and the server never holds
+ * anything readable.
+ */
 text:{
 type:String,
-required:true
+required: bodyRequired
 },
+
+/* ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion, encrypted */
+...ENCRYPTED_FIELDS,
+
 status:{
 
     type:String,
@@ -32,6 +46,11 @@ status:{
 
 },
 
+/**
+ * Selective visibility. For encrypted messages the envelopes are what actually
+ * enforce the audience; these two fields remain so the UI can label a message
+ * as restricted and work out who a private thread belongs to.
+ */
 visibilityType:{
 type:String,
 default:"all"
@@ -58,6 +77,13 @@ default:Date.now
 }
 
 });
+
+/**
+ * Every read path filters by chat and orders by time. A compound index can be
+ * walked in either direction, so this serves both the ascending transcript and
+ * the descending "newest page first" pagination query.
+ */
+messageSchema.index({ chatId: 1, createdAt: -1 });
 
 module.exports =
 mongoose.model(

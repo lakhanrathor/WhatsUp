@@ -1,5 +1,10 @@
 const mongoose = require("mongoose");
 
+const {
+  ENCRYPTED_FIELDS,
+  bodyRequired
+} = require("../lib/envelope");
+
 const scheduledMessageSchema =
 new mongoose.Schema({
 
@@ -15,10 +20,17 @@ ref:"User",
 required:true
 },
 
+/**
+ * Plaintext body — only for unencrypted messages. An encrypted scheduled
+ * message is sealed in the browser when it is queued, so the server holds
+ * nothing readable while it waits.
+ */
 text:{
 type:String,
-required:true
+required: bodyRequired
 },
+
+...ENCRYPTED_FIELDS,
 
 visibilityType:{
 type:String,
@@ -58,6 +70,10 @@ default:Date.now
 }
 
 });
+
+// The dispatcher polls for due messages every few seconds — keep it indexed.
+scheduledMessageSchema.index({ status: 1, scheduledFor: 1 });
+scheduledMessageSchema.index({ senderId: 1, status: 1 });
 
 module.exports =
 mongoose.model(

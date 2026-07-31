@@ -1,0 +1,139 @@
+import { useRef } from "react";
+import Avatar from "../ui/Avatar";
+import Icon from "../ui/Icon";
+import { listTimestamp, sameId } from "../../lib/format";
+import {
+  chatAvatarSeed,
+  chatAvatarSrc,
+  chatDisplayName,
+  chatPartner,
+  isRestricted,
+  unreadCount,
+} from "../../lib/chat";
+
+const LONG_PRESS_MS = 480;
+
+export default function ChatListItem({
+  chat,
+  userId,
+  active,
+  selected,
+  selectionMode,
+  isOnline,
+  onOpen,
+  onToggleSelect,
+}) {
+  const timerRef = useRef(null);
+  const longPressedRef = useRef(false);
+
+  const name = chatDisplayName(chat, userId);
+  const unread = unreadCount(chat, userId);
+  const isGroup = chat.type === "group";
+  const partner = chatPartner(chat, userId);
+  const last = chat.lastMessage;
+
+  const startLongPress = () => {
+    longPressedRef.current = false;
+    timerRef.current = window.setTimeout(() => {
+      longPressedRef.current = true;
+      onToggleSelect();
+      if (navigator.vibrate) navigator.vibrate(12);
+    }, LONG_PRESS_MS);
+  };
+
+  const cancelLongPress = () => {
+    if (timerRef.current) window.clearTimeout(timerRef.current);
+    timerRef.current = null;
+  };
+
+  const handleClick = () => {
+    if (longPressedRef.current) {
+      longPressedRef.current = false;
+      return;
+    }
+    if (selectionMode) onToggleSelect();
+    else onOpen();
+  };
+
+  let preview = isGroup ? "No messages yet" : "Say hello 👋";
+  let previewIsPlaceholder = !last?.text;
+
+  if (last?.text) {
+    const mine = sameId(last.senderId, userId);
+    const prefix = mine ? "You: " : isGroup && last.senderId?.username ? `${last.senderId.username}: ` : "";
+    preview = `${prefix}${last.text}`;
+  } else if (last?.encrypted) {
+    // Sealed for a key this device doesn't hold.
+    preview = "Encrypted message";
+    previewIsPlaceholder = true;
+  }
+
+  return (
+    <button
+      type="button"
+      className={[
+        "chat-item",
+        active && !selectionMode ? "chat-item--active" : "",
+        selected ? "chat-item--selected" : "",
+        unread > 0 ? "chat-item--unread" : "",
+      ]
+        .filter(Boolean)
+        .join(" ")}
+      data-chat-id={chat._id}
+      onClick={handleClick}
+      onContextMenu={(event) => {
+        event.preventDefault();
+        onToggleSelect();
+      }}
+      onPointerDown={startLongPress}
+      onPointerUp={cancelLongPress}
+      onPointerLeave={cancelLongPress}
+      onPointerCancel={cancelLongPress}
+      aria-current={active ? "true" : undefined}
+    >
+      <Avatar
+        name={name}
+        src={chatAvatarSrc(chat, userId)}
+        seed={chatAvatarSeed(chat, userId)}
+        group={isGroup}
+        size={46}
+        presence={isGroup ? undefined : isOnline(partner?._id)}
+      />
+
+      <span className="chat-item__body">
+        <span className="chat-item__top">
+          <span className="chat-item__name">{name}</span>
+          {last?.createdAt && (
+            <span className="chat-item__time">{listTimestamp(last.createdAt)}</span>
+          )}
+        </span>
+
+        <span className="chat-item__bottom">
+          <span className="chat-item__preview">
+            {isRestricted(last) && (
+              <Icon
+                name="lock"
+                size={12}
+                style={{
+                  display: "inline",
+                  verticalAlign: "-2px",
+                  marginRight: 4,
+                  color: "var(--lock-400)",
+                }}
+              />
+            )}
+            {previewIsPlaceholder ? <em>{preview}</em> : preview}
+          </span>
+
+          {selectionMode ? (
+            <span className="chat-item__check">
+              <Icon name="check" size={13} strokeWidth={3} />
+            </span>
+          ) : (
+            unread > 0 && <span className="unread-badge">{unread > 99 ? "99+" : unread}</span>
+          )}
+        </span>
+      </span>
+    </button>
+  );
+}

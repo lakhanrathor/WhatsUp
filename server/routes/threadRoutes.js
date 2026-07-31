@@ -1,193 +1,180 @@
-const express =
-require("express");
+const express = require("express");
 
-const Thread =
-require("../models/Thread");
-
-const ThreadMessage =
-require("../models/ThreadMessage");
-
-const router =
-express.Router();
-
-/* Create Thread */
-
-router.post(
-"/create",
-async(req,res)=>{
-
-try{
-
+const Thread = require("../models/Thread");
+const ThreadMessage = require("../models/ThreadMessage");
+const { emitToUsers } = require("../lib/realtime");
 const {
-parentMessage,
-parentChat,
-participants,
-creator
-} = req.body;
+  applyEncryptedPayload,
+  forRecipient,
+  validateEncryptedPayload,
+} = require("../lib/envelope");
 
-const thread =
-new Thread({
+const router = express.Router();
 
-parentMessage,
-parentChat,
-participants,
-creator
+/** Participants travel with their public keys so replies can be sealed. */
+const PARTICIPANT_FIELDS = "username email profilePic publicKey";
 
+function fail(res, error) {
+  console.error(error);
+  return res.status(500).json({ error: error.message });
+}
+
+/* ---------------------------- create thread ---------------------------- */
+
+router.post("/create", async (req, res) => {
+  try {
+    const { parentMessage, parentChat, participants, creator } = req.body;
+
+    /* One thread per parent message — reuse it if it already exists. */
+    if (parentMessage) {
+      const existing = await Thread.findOne({ parentMessage }).populate(
+        "participants",
+        PARTICIPANT_FIELDS
+      );
+      if (existing) return res.json(existing);
+    }
+
+    const thread = new Thread({ parentMessage, parentChat, participants, creator });
+    await thread.save();
+
+    const created = await Thread.findById(thread._id).populate(
+      "participants",
+      PARTICIPANT_FIELDS
+    );
+
+    return res.status(201).json(created);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await thread.save();
+/* ------------------------- send thread message ------------------------- */
 
-res.status(201)
-.json(thread);
+router.post("/send-message", async (req, res) => {
+  try {
+    const {
+      threadId,
+      senderId,
+      text,
+      encrypted,
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    } = req.body;
 
-}
-catch(error){
+    if (!threadId || !senderId) {
+      return res.status(400).json({ message: "threadId and senderId are required." });
+    }
 
-res.status(500)
-.json({
-error:error.message
+    if (encrypted) {
+      const problem = validateEncryptedPayload({
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+      });
+      if (problem) return res.status(400).json({ message: problem });
+    } else if (!text || !String(text).trim()) {
+      return res.status(400).json({ message: "A message body is required." });
+    }
+
+    const thread = await Thread.findById(threadId);
+    if (!thread) return res.status(404).json({ message: "Thread not found" });
+
+    const message = new ThreadMessage({ threadId, senderId });
+
+    if (encrypted) {
+      applyEncryptedPayload(message, {
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes,
+        cryptoVersion,
+      });
+    } else {
+      message.text = text;
+    }
+
+    await message.save();
+
+    const created = await ThreadMessage.findById(message._id).populate(
+      "senderId",
+      "username profilePic"
+    );
+
+    /* Live-update only the people who belong to this private thread. */
+    const io = req.app.get("io");
+    emitToUsers(io, thread.participants || [], "thread:message", {
+      threadId: String(threadId),
+      messageId: String(message._id),
+    });
+    io?.to(`thread:${String(threadId)}`).emit("thread:message", {
+      threadId: String(threadId),
+      messageId: String(message._id),
+    });
+
+    return res.status(201).json(forRecipient(created, senderId));
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
+/* ------------------- find the thread of a message ---------------------- */
 
-}
-);
-
-/* Send Thread Message */
-
-router.post(
-"/send-message",
-async(req,res)=>{
-
-try{
-
-const {
-threadId,
-senderId,
-text
-} = req.body;
-
-const message =
-new ThreadMessage({
-
-threadId,
-senderId,
-text
-
+router.get("/message/:messageId", async (req, res) => {
+  try {
+    const thread = await Thread.findOne({
+      parentMessage: req.params.messageId,
+    }).populate("participants", PARTICIPANT_FIELDS);
+    return res.json(thread);
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-await message.save();
+/* --------------------------- thread messages --------------------------- */
 
-res.status(201)
-.json(message);
+router.get("/messages/:threadId", async (req, res) => {
+  try {
+    const { userId } = req.query;
 
-}
-catch(error){
+    const thread = await Thread.findById(req.params.threadId)
+      .populate("participants", PARTICIPANT_FIELDS)
+      .populate({
+        path: "parentMessage",
+        populate: [
+          { path: "visibleTo", select: "username email profilePic publicKey" },
+          { path: "senderId", select: "username email profilePic publicKey" },
+        ],
+      });
 
-res.status(500)
-.json({
-error:error.message
+    if (!thread) return res.status(404).json({ message: "Thread not found" });
+
+    const messages = await ThreadMessage.find({ threadId: req.params.threadId })
+      .populate("senderId", "username profilePic")
+      .sort({ createdAt: 1 });
+
+    /* Each member gets their own envelope and nothing else. */
+    const readable = userId
+      ? messages.map((message) => forRecipient(message, userId))
+      : messages;
+
+    /* The parent message is encrypted too — hand over just this member's copy. */
+    let parentMessage = thread.parentMessage;
+    if (parentMessage && userId) {
+      parentMessage = forRecipient(parentMessage, userId);
+    }
+
+    return res.json({
+      messages: readable,
+      parentMessage,
+      participants: thread.participants,
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
 });
 
-}
-
-}
-);
-
-/* Get Thread Messages */
-
-router.get(
-"/message/:messageId",
-async(req,res)=>{
-
-try{
-
-const thread =
-await Thread.findOne({
-
-parentMessage:
-req.params.messageId
-
-});
-
-res.json(
-thread
-);
-
-}
-catch(error){
-
-res.status(500)
-.json({
-error:error.message
-});
-
-}
-
-}
-);
-
-router.get(
-"/messages/:threadId",
-async(req,res)=>{
-
-try{
-
-const thread =
-await Thread.findById(req.params.threadId)
-.populate({
-
-path:"parentMessage",
-
-populate:[
-{
-path:"visibleTo",
-select:"username"
-},
-{
-path:"senderId",
-select:"username"
-}
-
-]
-
-});
-
-const messages =
-await ThreadMessage.find({
-
-threadId:req.params.threadId
-
-})
-.populate(
-"senderId",
-"username"
-)
-.sort({
-createdAt:1
-});
-
-res.json({
-
-messages,
-
-parentMessage:
-thread.parentMessage
-
-});
-
-}
-catch(error){
-
-res.status(500).json({
-
-error:error.message
-
-});
-
-}
-
-}
-);
-module.exports =
-router;
+module.exports = router;

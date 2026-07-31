@@ -1,0 +1,179 @@
+import { id, sameId } from "./format";
+
+/** The other participant of a 1:1 chat. */
+export function chatPartner(chat, userId) {
+  if (!chat || chat.type !== "private") return null;
+  const members = chat.members || [];
+  return members.find((member) => !sameId(member, userId)) || members[0] || null;
+}
+
+export function chatDisplayName(chat, userId) {
+  if (!chat) return "";
+  if (chat.type === "private") {
+    const partner = chatPartner(chat, userId);
+    return partner?.username || chat.name || "Private chat";
+  }
+  return chat.name || "Group";
+}
+
+export function chatAvatarSeed(chat, userId) {
+  if (!chat) return "";
+  if (chat.type === "private") return id(chatPartner(chat, userId)) || id(chat);
+  return id(chat);
+}
+
+export function chatAvatarSrc(chat, userId) {
+  if (chat?.type !== "private") return null;
+  return chatPartner(chat, userId)?.profilePic || null;
+}
+
+export function isGroupAdmin(chat, userId) {
+  return Boolean(chat?.admin) && sameId(chat.admin, userId);
+}
+
+export function activeMembersOf(chat) {
+  return chat?.activeMembers || chat?.members || [];
+}
+
+export function isActiveMember(chat, userId) {
+  if (!chat) return false;
+  if (chat.type === "private") return true;
+  return activeMembersOf(chat).some((member) => sameId(member, userId));
+}
+
+/** Members other than me, used for group subtitles and audience pickers. */
+export function otherActiveMembers(chat, userId) {
+  return activeMembersOf(chat).filter((member) => !sameId(member, userId));
+}
+
+export function groupSubtitle(chat, userId) {
+  const members = activeMembersOf(chat);
+  const names = otherActiveMembers(chat, userId)
+    .slice(0, 3)
+    .map((member) => member.username)
+    .join(", ");
+  const count = `${members.length} member${members.length === 1 ? "" : "s"}`;
+  return names ? `${count} · ${names}` : count;
+}
+
+const PERMISSION_LABEL = {
+  everyone: "Everyone can message",
+  admins: "Only admins can message",
+  only: "Selected members can message",
+  except: "Some members are muted",
+};
+
+export function permissionLabel(chat) {
+  const mode = chat?.messagingPermission?.mode || "everyone";
+  return PERMISSION_LABEL[mode] || PERMISSION_LABEL.everyone;
+}
+
+/**
+ * Mirrors the server's send-message guard so the composer can explain *why*
+ * it is disabled instead of failing with a 403 after the user types.
+ */
+export function sendPermission(chat, userId) {
+  if (!chat) return { allowed: true };
+  if (chat.type !== "group") return { allowed: true };
+
+  if (!isActiveMember(chat, userId)) {
+    return {
+      allowed: false,
+      reason: "You're no longer a participant in this group.",
+      icon: "ban",
+    };
+  }
+
+  const permission = chat.messagingPermission || { mode: "everyone" };
+  const admin = isGroupAdmin(chat, userId);
+  if (admin) return { allowed: true };
+
+  if (permission.mode === "admins") {
+    return {
+      allowed: false,
+      reason: "Only admins can send messages in this group.",
+      icon: "shieldLock",
+    };
+  }
+
+  if (permission.mode === "only") {
+    const allowed = (permission.allowedMembers || []).some((member) =>
+      sameId(member, userId)
+    );
+    if (!allowed) {
+      return {
+        allowed: false,
+        reason: "Only selected members can send messages in this group.",
+        icon: "shieldLock",
+      };
+    }
+  }
+
+  if (permission.mode === "except") {
+    const blocked = (permission.blockedMembers || []).some((member) =>
+      sameId(member, userId)
+    );
+    if (blocked) {
+      return {
+        allowed: false,
+        reason: "An admin has muted you in this group.",
+        icon: "ban",
+      };
+    }
+  }
+
+  return { allowed: true };
+}
+
+/** Is this message limited to a subset of the group? */
+export function isRestricted(message) {
+  return message?.visibilityType === "only" || message?.visibilityType === "except";
+}
+
+export function restrictionLabel(message, chat, userId) {
+  if (!isRestricted(message)) return "";
+  const audience = message.visibleTo || [];
+
+  if (message.visibilityType === "only") {
+    const count = audience.length + 1; // audience + sender
+    return `Private · ${count} ${count === 1 ? "person" : "people"}`;
+  }
+
+  const total = activeMembersOf(chat).length;
+  const excluded = audience.length;
+  if (total > excluded) {
+    return `Hidden from ${excluded} ${excluded === 1 ? "person" : "people"}`;
+  }
+  return "Limited audience";
+}
+
+/**
+ * Who a private thread belongs to, derived from the parent message's audience.
+ * "only"  → the listed people + the sender.
+ * "except" → every active member minus the excluded people.
+ */
+export function threadAudienceIds(message, chat) {
+  const senderId = id(message.senderId);
+  const listed = (message.visibleTo || []).map(id);
+
+  if (message.visibilityType === "only") {
+    return Array.from(new Set([senderId, ...listed]));
+  }
+
+  const everyone = activeMembersOf(chat).map(id);
+  return everyone.filter((memberId) => memberId === senderId || !listed.includes(memberId));
+}
+
+/** Newest activity first — matches what users expect from a chat list. */
+export function sortChats(chats) {
+  return [...chats].sort((a, b) => {
+    const aTime = new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0);
+    const bTime = new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0);
+    return bTime - aTime;
+  });
+}
+
+export function unreadCount(chat, userId) {
+  const counts = chat?.unreadCounts || {};
+  return Number(counts[String(userId)] || 0);
+}

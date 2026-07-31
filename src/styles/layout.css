@@ -1,0 +1,218 @@
+/* ==========================================================================
+   App shell — responsive 2/3 pane layout
+   ========================================================================== */
+
+.app {
+  position: relative;
+  display: grid;
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+  background: var(--canvas);
+  isolation: isolate;
+}
+
+/* Soft aurora glow behind everything — gives depth without noise. */
+.app::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(680px 420px at 12% -6%, var(--canvas-glow-1), transparent 70%),
+    radial-gradient(760px 500px at 88% 108%, var(--canvas-glow-2), transparent 72%);
+  pointer-events: none;
+}
+
+/* Desktop: reveal the thread rail as a real third column. */
+.app--thread-open {
+  grid-template-columns: var(--sidebar-w) minmax(0, 1fr) var(--thread-w);
+}
+
+.app__sidebar {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border-right: 1px solid var(--border);
+}
+
+.app__main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-2);
+}
+
+.app__thread {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  animation: slide-in-right var(--dur-slow) var(--ease-out);
+}
+
+@keyframes slide-in-right {
+  from {
+    opacity: 0;
+    transform: translateX(24px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ==========================================================================
+   Panel header — shared by sidebar / chat / thread
+   ========================================================================== */
+
+.panel-head {
+  /* `backdrop-filter` below makes this a stacking context, which traps the
+     absolutely-positioned dropdown menus inside it. Without an explicit
+     position/z-index the whole header paints *under* the message list that
+     follows it in the DOM, leaving menu items unclickable. */
+  position: relative;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  flex-shrink: 0;
+  height: 68px;
+  padding: 0 var(--sp-3) 0 var(--sp-4);
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(14px) saturate(1.4);
+  -webkit-backdrop-filter: blur(14px) saturate(1.4);
+}
+
+.panel-head__title {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1;
+}
+
+.panel-head__title h2,
+.panel-head__title h3 {
+  font-size: var(--text-md);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-head__sub {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-head__actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* ==========================================================================
+   Mobile / tablet
+   ========================================================================== */
+
+@media (max-width: 1180px) {
+  :root {
+    --sidebar-w: 320px;
+    --thread-w: 340px;
+  }
+}
+
+/* Below this the thread panel becomes an overlay instead of a column. */
+@media (max-width: 1080px) {
+  .app--thread-open {
+    grid-template-columns: var(--sidebar-w) minmax(0, 1fr);
+  }
+
+  .app__thread {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: min(420px, 100%);
+    z-index: var(--z-panel);
+    box-shadow: var(--shadow-lg);
+  }
+}
+
+@media (max-width: 860px) {
+  .app {
+    grid-template-columns: 1fr;
+  }
+
+  .app__sidebar,
+  .app__main {
+    grid-area: 1 / 1;
+  }
+
+  /* Single-pane swap: only one of the two is mounted-visible at a time. */
+  .app__sidebar {
+    border-right: none;
+    z-index: 2;
+    transition: transform var(--dur-slow) var(--ease-out);
+  }
+
+  .app__main {
+    z-index: 3;
+    transform: translateX(100%);
+    visibility: hidden;
+    transition:
+      transform var(--dur-slow) var(--ease-out),
+      visibility var(--dur-slow) var(--ease-out);
+  }
+
+  .app--chat-open .app__sidebar {
+    transform: translateX(-18%);
+  }
+
+  .app--chat-open .app__main {
+    transform: none;
+    visibility: visible;
+  }
+
+  .app__thread {
+    width: 100%;
+    border-left: none;
+  }
+
+  .panel-head {
+    height: 62px;
+    padding: 0 var(--sp-2) 0 var(--sp-3);
+  }
+}
+
+/* Landscape phones / short viewports */
+@media (max-height: 520px) {
+  .panel-head {
+    height: 54px;
+  }
+}
+
+/* Notch / home-bar safe areas */
+@supports (padding: env(safe-area-inset-bottom)) {
+  @media (max-width: 860px) {
+    .app {
+      padding-bottom: env(safe-area-inset-bottom);
+    }
+  }
+}

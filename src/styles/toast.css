@@ -1,0 +1,192 @@
+/* ==========================================================================
+   Toasts
+   ========================================================================== */
+
+/* Bottom-right, lifted clear of the composer. The top-right corner belongs to
+   the chat header's buttons and the very bottom to the send button, so a toast
+   in either spot would cover a control the user is reaching for. */
+.toast-stack {
+  position: fixed;
+  bottom: calc(var(--sp-4) + 72px);
+  right: var(--sp-4);
+  z-index: var(--z-toast);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: min(360px, calc(100vw - var(--sp-8)));
+  pointer-events: none;
+}
+
+.toast {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: var(--sp-3);
+  border-radius: var(--r-lg);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(16px) saturate(1.6);
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
+  color: inherit;
+  pointer-events: auto;
+  overflow: hidden;
+  animation: toast-in var(--dur-slow) var(--ease-out);
+  transition: transform var(--dur-fast) var(--ease);
+}
+
+button.toast:hover {
+  transform: translateX(-3px);
+}
+
+.toast--leaving {
+  animation: toast-out var(--dur) var(--ease) forwards;
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateX(24px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@keyframes toast-out {
+  to {
+    opacity: 0;
+    transform: translateX(24px) scale(0.96);
+  }
+}
+
+.toast::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 3px;
+  background-image: var(--grad-brand);
+}
+
+.toast--success::after {
+  background: var(--success-500);
+}
+
+.toast--error::after {
+  background: var(--danger-500);
+}
+
+.toast--lock::after {
+  background-image: var(--grad-lock);
+}
+
+.toast__icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--brand-500) 15%, transparent);
+  color: var(--brand-400);
+}
+
+.toast--success .toast__icon {
+  background: color-mix(in srgb, var(--success-500) 15%, transparent);
+  color: var(--success-400);
+}
+
+.toast--error .toast__icon {
+  background: color-mix(in srgb, var(--danger-500) 15%, transparent);
+  color: var(--danger-400);
+}
+
+.toast--lock .toast__icon {
+  background: color-mix(in srgb, var(--lock-500) 16%, transparent);
+  color: var(--lock-400);
+}
+
+.toast__body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.toast__title {
+  font-size: var(--text-sm);
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast__text {
+  font-size: var(--text-xs);
+  color: var(--text-2);
+  line-height: 1.45;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.toast__close {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  color: var(--text-3);
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.toast__close:hover {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+@media (max-width: 860px) {
+  .toast-stack {
+    bottom: calc(var(--sp-3) + 68px + env(safe-area-inset-bottom));
+    left: var(--sp-3);
+    right: var(--sp-3);
+    width: auto;
+  }
+
+  .toast {
+    animation: toast-in-mobile var(--dur-slow) var(--ease-out);
+  }
+
+  @keyframes toast-in-mobile {
+    from {
+      opacity: 0;
+      transform: translateY(20px) scale(0.97);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+
+  .toast--leaving {
+    animation: toast-out-mobile var(--dur) var(--ease) forwards;
+  }
+
+  @keyframes toast-out-mobile {
+    to {
+      opacity: 0;
+      transform: translateY(16px) scale(0.97);
+    }
+  }
+}

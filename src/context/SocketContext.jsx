@@ -1,0 +1,95 @@
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { io } from "socket.io-client";
+import { useAuth } from "./AuthContext";
+
+const SocketContext = createContext(null);
+
+/**
+ * One shared Socket.IO connection for the signed-in session.
+ * Also tracks live presence so avatars can show a real online dot.
+ */
+export function SocketProvider({ children }) {
+  const { user } = useAuth();
+  const userId = user?.id;
+  const socketRef = useRef(null);
+  const [socket, setSocket] = useState(null);
+  const [connected, setConnected] = useState(false);
+  const [onlineIds, setOnlineIds] = useState(() => new Set());
+
+  useEffect(() => {
+    if (!userId) {
+      socketRef.current?.disconnect();
+      socketRef.current = null;
+      setSocket(null);
+      setConnected(false);
+      setOnlineIds(new Set());
+      return undefined;
+    }
+
+    // Vite proxies /socket.io (ws) to the API server in dev; same-origin in prod.
+    const instance = io({
+      transports: ["websocket", "polling"],
+      reconnectionDelay: 600,
+      reconnectionDelayMax: 4000,
+    });
+
+    socketRef.current = instance;
+    setSocket(instance);
+
+    const onConnect = () => {
+      setConnected(true);
+      instance.emit("register", userId);
+    };
+    const onDisconnect = () => setConnected(false);
+    const onPresence = (ids) => setOnlineIds(new Set((ids || []).map(String)));
+    const onPresenceUp = (id) =>
+      setOnlineIds((current) => new Set(current).add(String(id)));
+    const onPresenceDown = (id) =>
+      setOnlineIds((current) => {
+        const next = new Set(current);
+        next.delete(String(id));
+        return next;
+      });
+
+    instance.on("connect", onConnect);
+    instance.on("disconnect", onDisconnect);
+    instance.on("presence:list", onPresence);
+    instance.on("presence:online", onPresenceUp);
+    instance.on("presence:offline", onPresenceDown);
+
+    return () => {
+      instance.off("connect", onConnect);
+      instance.off("disconnect", onDisconnect);
+      instance.off("presence:list", onPresence);
+      instance.off("presence:online", onPresenceUp);
+      instance.off("presence:offline", onPresenceDown);
+      instance.disconnect();
+      socketRef.current = null;
+    };
+  }, [userId]);
+
+  const value = useMemo(
+    () => ({
+      socket,
+      connected,
+      onlineIds,
+      isOnline: (id) => onlineIds.has(String(id)),
+    }),
+    [socket, connected, onlineIds]
+  );
+
+  return <SocketContext.Provider value={value}>{children}</SocketContext.Provider>;
+}
+
+export function useSocket() {
+  const ctx = useContext(SocketContext);
+  if (!ctx) throw new Error("useSocket must be used inside <SocketProvider>");
+  return ctx;
+}

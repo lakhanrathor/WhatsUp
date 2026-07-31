@@ -1,0 +1,47 @@
+/* Local, non-critical user preferences. */
+
+const KEY_NOTIFY = "whatsup:notify";
+
+export function notificationsEnabled() {
+  try {
+    return localStorage.getItem(KEY_NOTIFY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function setNotificationsEnabled(enabled) {
+  try {
+    localStorage.setItem(KEY_NOTIFY, enabled ? "1" : "0");
+  } catch {
+    /* ignore */
+  }
+}
+
+export function notificationPermission() {
+  if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+  return Notification.permission;
+}
+
+export async function requestNotificationPermission() {
+  if (!("Notification" in window)) return "unsupported";
+  if (Notification.permission === "granted") return "granted";
+  try {
+    return await Notification.requestPermission();
+  } catch {
+    return Notification.permission;
+  }
+}
+
+/** Fires a desktop notification when the tab is hidden and the user opted in. */
+export function showDesktopNotification({ title, body, icon }) {
+  if (!("Notification" in window)) return;
+  if (Notification.permission !== "granted" || !notificationsEnabled()) return;
+  if (!document.hidden) return;
+
+  try {
+    new Notification(title, { body, icon: icon || "/favicon.svg", tag: title });
+  } catch {
+    /* some browsers require a service worker — silently skip */
+  }
+}

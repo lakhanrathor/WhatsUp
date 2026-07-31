@@ -1,0 +1,296 @@
+/**
+ * Bridges the crypto primitives and the chat data model.
+ *
+ * Covers direct chats, groups, selective-visibility messages, private threads
+ * and scheduled messages. Every helper answers "can this be encrypted?" first
+ * and falls back cleanly when the answer is no — for example when a participant
+ * hasn't signed in since keys were introduced and so has no public key yet.
+ */
+
+import { decryptMessage, encryptMessage, isCryptoAvailable } from "./crypto";
+import { activeMembersOf } from "./chat";
+import { id, sameId } from "./format";
+
+/** messageId → plaintext. Avoids re-deriving on every refetch and re-render. */
+const plaintextCache = new Map();
+const CACHE_LIMIT = 800;
+
+function remember(messageId, plaintext) {
+  if (!messageId) return;
+  if (plaintextCache.size >= CACHE_LIMIT) {
+    // Cheap eviction: drop the oldest insertion.
+    const oldest = plaintextCache.keys().next().value;
+    plaintextCache.delete(oldest);
+  }
+  plaintextCache.set(String(messageId), plaintext);
+}
+
+export function forgetMessage(messageId) {
+  plaintextCache.delete(String(messageId));
+}
+
+export function clearPlaintextCache() {
+  plaintextCache.clear();
+}
+
+/* ==========================  addressing  ================================ */
+
+/**
+ * Everyone who should be able to read a message in this chat, including the
+ * sender (so their own copy is readable on any device they sign in to).
+ */
+export function chatRecipients(chat, userId) {
+  const members = activeMembersOf(chat);
+  const seen = new Set();
+  const recipients = [];
+
+  members.forEach((member) => {
+    const memberId = id(member);
+    if (!memberId || seen.has(memberId) || !member.publicKey) return;
+    seen.add(memberId);
+    recipients.push({ userId: memberId, publicKey: member.publicKey });
+  });
+
+  // Guard against a chat payload that somehow omits the current user.
+  if (!seen.has(String(userId))) {
+    const me = members.find((member) => sameId(member, userId));
+    if (me?.publicKey) recipients.push({ userId: String(userId), publicKey: me.publicKey });
+  }
+
+  return recipients;
+}
+
+/**
+ * Whether this conversation is end-to-end encrypted right now, and if not, a
+ * plain-English reason. Drives both the in-chat notice and the info dialog, so
+ * the UI can never claim protection the messages don't actually have.
+ */
+export function encryptionStatusFor(chat, userId, keys) {
+  if (!isCryptoAvailable()) {
+    return {
+      encrypted: false,
+      reason:
+        "This browser can't encrypt here. Open the app over HTTPS (or on localhost) to turn encryption on.",
+    };
+  }
+
+  if (!keys?.privateKey) {
+    return {
+      encrypted: false,
+      reason:
+        "Your encryption key isn't unlocked on this device. Sign in again to unlock it.",
+    };
+  }
+
+  if (!chat || (chat.type !== "private" && chat.type !== "group")) {
+    return { encrypted: false, reason: "" };
+  }
+
+  const members = activeMembersOf(chat);
+  if (members.length < 2) {
+    return { encrypted: false, reason: "This conversation has no one else in it yet." };
+  }
+
+  /* One member without a published key disables encryption for everyone, rather
+     than silently locking that person out of the conversation. */
+  const missing = members.filter((member) => !member.publicKey);
+  if (missing.length) {
+    const names = missing.map((member) => member.username).filter(Boolean);
+    const listed =
+      names.length > 2
+        ? `${names.slice(0, 2).join(", ")} and ${names.length - 2} more`
+        : names.join(" and ");
+    return {
+      encrypted: false,
+      reason: `${listed} ${
+        names.length === 1 ? "hasn't" : "haven't"
+      } set up encryption yet, so messages here are sent unencrypted. It turns on by itself once they sign in again.`,
+    };
+  }
+
+  if (chatRecipients(chat, userId).length !== members.length) {
+    return { encrypted: false, reason: "Some members' keys are still loading." };
+  }
+
+  return { encrypted: true, reason: "" };
+}
+
+export function canEncryptChat(chat, userId, keys) {
+  return encryptionStatusFor(chat, userId, keys).encrypted;
+}
+
+/**
+ * Narrow a chat's recipients down to the audience of a selectively-visible
+ * message. This is the heart of the feature under encryption: the people left
+ * out simply get no envelope, so the restriction is enforced by cryptography
+ * rather than by a server-side filter.
+ *
+ * The sender is always included so their own copy stays readable.
+ */
+export function audienceRecipients(chat, userId, visibility) {
+  const everyone = chatRecipients(chat, userId);
+
+  if (!visibility || visibility.type === "all") return everyone;
+
+  const listed = (visibility.visibleTo || []).map(String);
+
+  if (visibility.type === "only") {
+    return everyone.filter(
+      (recipient) =>
+        recipient.userId === String(userId) || listed.includes(recipient.userId)
+    );
+  }
+
+  if (visibility.type === "except") {
+    return everyone.filter(
+      (recipient) =>
+        recipient.userId === String(userId) || !listed.includes(recipient.userId)
+    );
+  }
+
+  return everyone;
+}
+
+/* ==========================  send / read  ============================== */
+
+function wirePayload(sealed) {
+  return {
+    encrypted: true,
+    ciphertext: sealed.ciphertext,
+    iv: sealed.iv,
+    ephemeralPublicKey: sealed.ephemeralPublicKey,
+    envelopes: sealed.envelopes,
+    cryptoVersion: sealed.cryptoVersion,
+  };
+}
+
+/**
+ * Seal a message for a chat, honouring selective visibility when present.
+ * Returns the wire payload.
+ */
+export async function sealForChat(text, chat, userId, visibility) {
+  const recipients = audienceRecipients(chat, userId, visibility);
+  if (!recipients.length) throw new Error("No recipients hold a key for this message.");
+  return wirePayload(await encryptMessage(text, recipients));
+}
+
+/**
+ * Seal a private-thread reply. Threads inherit their audience from the parent
+ * message, so the recipient list is fixed when the thread is opened.
+ */
+export async function sealForThread(text, recipients) {
+  if (!recipients?.length) throw new Error("This thread has no keyed participants.");
+  return wirePayload(await encryptMessage(text, recipients));
+}
+
+/**
+ * Who can read a private thread: the participant list the server holds, limited
+ * to people who have published a key.
+ */
+export function threadRecipients(participants) {
+  return (participants || [])
+    .filter((participant) => participant?.publicKey)
+    .map((participant) => ({
+      userId: id(participant),
+      publicKey: participant.publicKey,
+    }));
+}
+
+export function canEncryptThread(participants, keys) {
+  if (!isCryptoAvailable() || !keys?.privateKey) return false;
+  if (!participants?.length) return false;
+  return participants.every((participant) => Boolean(participant?.publicKey));
+}
+
+/**
+ * Resolve one message to readable text.
+ *
+ * Returns the message unchanged when it isn't encrypted, so plaintext history
+ * from before Phase 2 keeps rendering exactly as it did.
+ */
+export async function openMessage(message, privateKey) {
+  if (!message?.encrypted) return message;
+
+  const messageId = id(message);
+  const cached = plaintextCache.get(String(messageId));
+  if (cached !== undefined) {
+    return { ...message, text: cached, decrypted: true };
+  }
+
+  if (!privateKey || !message.envelope?.wrapped) {
+    return {
+      ...message,
+      text: "",
+      decrypted: false,
+      decryptError: !privateKey ? "locked" : "no-envelope",
+    };
+  }
+
+  try {
+    const plaintext = await decryptMessage(
+      {
+        ciphertext: message.ciphertext,
+        iv: message.iv,
+        ephemeralPublicKey: message.ephemeralPublicKey,
+        envelope: message.envelope,
+      },
+      privateKey
+    );
+
+    remember(messageId, plaintext);
+    return { ...message, text: plaintext, decrypted: true };
+  } catch (error) {
+    console.warn("Couldn't decrypt a message:", error.message);
+    return { ...message, text: "", decrypted: false, decryptError: "failed" };
+  }
+}
+
+/** Decrypt a list, preserving order. */
+export async function openMessages(messages, privateKey) {
+  if (!messages?.length) return messages || [];
+  if (!messages.some((message) => message.encrypted)) return messages;
+
+  return Promise.all(messages.map((message) => openMessage(message, privateKey)));
+}
+
+/**
+ * Decrypt the `lastMessage` preview on each chat so the sidebar can show it.
+ * Chats whose preview is plaintext (or absent) pass straight through.
+ */
+export async function openChatPreviews(chats, privateKey) {
+  if (!chats?.length) return chats || [];
+
+  return Promise.all(
+    chats.map(async (chat) => {
+      if (!chat.lastMessage?.encrypted) return chat;
+      const lastMessage = await openMessage(chat.lastMessage, privateKey);
+      return { ...chat, lastMessage };
+    })
+  );
+}
+
+/** Decrypt the text carried by a realtime `receive-message` event. */
+export async function openSocketMessage(payload, privateKey) {
+  if (!payload?.encrypted) return payload.text || "";
+
+  const cached = plaintextCache.get(String(payload.messageId));
+  if (cached !== undefined) return cached;
+
+  if (!privateKey || !payload.envelope?.wrapped) return "";
+
+  try {
+    const plaintext = await decryptMessage(
+      {
+        ciphertext: payload.ciphertext,
+        iv: payload.iv,
+        ephemeralPublicKey: payload.ephemeralPublicKey,
+        envelope: payload.envelope,
+      },
+      privateKey
+    );
+    remember(payload.messageId, plaintext);
+    return plaintext;
+  } catch {
+    return "";
+  }
+}

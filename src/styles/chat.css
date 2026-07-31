@@ -1,0 +1,798 @@
+/* ==========================================================================
+   Chat pane
+   ========================================================================== */
+
+.chat-empty {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-5);
+  padding: var(--sp-8) var(--sp-6);
+  text-align: center;
+}
+
+.chat-empty__art {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 108px;
+  height: 108px;
+  border-radius: var(--r-2xl);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  color: var(--brand-400);
+}
+
+.chat-empty__art::after {
+  content: "";
+  position: absolute;
+  inset: -22px;
+  border-radius: var(--r-2xl);
+  background: radial-gradient(circle at center, var(--canvas-glow-1), transparent 70%);
+  z-index: -1;
+}
+
+.chat-empty h2 {
+  font-size: var(--text-xl);
+  letter-spacing: -0.025em;
+}
+
+.chat-empty p {
+  max-width: 42ch;
+  font-size: var(--text-sm);
+  color: var(--text-3);
+  line-height: 1.6;
+}
+
+.chat-empty__features {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+}
+
+.chat-empty__feature {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 13px;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  color: var(--text-2);
+}
+
+/* ---- Header ------------------------------------------------------------ */
+.chat-head__identity {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 0;
+  flex: 1;
+  padding: var(--sp-1) var(--sp-2) var(--sp-1) 0;
+  border-radius: var(--r-md);
+  text-align: left;
+  color: inherit;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.chat-head__identity:hover {
+  background: var(--surface-hover);
+}
+
+.chat-head__typing {
+  color: var(--brand-400);
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   Message list
+   ========================================================================== */
+
+/* Holds the scroller plus the floating "jump to latest" pill. */
+.chat-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.msg-list {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: var(--sp-5) var(--sp-6) var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  /* No `scroll-behavior: smooth` here: it overrides scrollTo({behavior:"auto"}),
+     turning instant jumps into animations whose early frames look like the
+     reader scrolling upwards — which spuriously triggered history paging.
+     The component passes the behavior it wants per call instead. */
+}
+
+/* Pins a short transcript to the bottom of the pane (like every other chat
+   app) while still scrolling normally once it overflows: an auto top margin
+   soaks up the free space and collapses to 0 when there isn't any. */
+.msg-list__spacer {
+  margin-top: auto;
+  flex-shrink: 0;
+}
+
+/* ---- standing encryption notice at the top of a conversation ----------- */
+.chat-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  width: fit-content;
+  max-width: min(560px, 92%);
+  margin: var(--sp-2) auto var(--sp-4);
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--text-3);
+  text-align: left;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease);
+}
+
+.chat-notice:hover {
+  border-color: var(--border-2);
+  color: var(--text-2);
+}
+
+.chat-notice:active {
+  transform: scale(0.99);
+}
+
+.chat-notice strong {
+  color: var(--text-2);
+  font-weight: 650;
+}
+
+.chat-notice__icon {
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+  color: var(--success-400);
+}
+
+.chat-notice--warn .chat-notice__icon {
+  color: var(--lock-400);
+}
+
+.chat-notice__body {
+  min-width: 0;
+}
+
+.chat-notice__chevron {
+  display: flex;
+  flex-shrink: 0;
+  margin-top: 1px;
+  opacity: 0.5;
+}
+
+.msg-list__loading-older {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-3) 0;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+/* ---- optimistic + failed states ---------------------------------------- */
+
+/* Sent-but-unconfirmed: visible immediately, subtly marked as in flight. */
+.msg-row--pending .bubble {
+  opacity: 0.72;
+}
+
+.msg-row--failed .bubble {
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger-500) 55%, transparent);
+}
+
+.bubble__ticks--failed {
+  color: var(--danger-400);
+}
+
+.msg-row--out .bubble__ticks--failed {
+  color: #ffe0e0;
+}
+
+.msg-row__failed {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  padding: 0 var(--sp-2);
+  font-size: var(--text-2xs);
+  color: var(--danger-400);
+}
+
+.msg-row__failed button {
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  color: var(--danger-400);
+  text-decoration: underline;
+  padding: 2px;
+}
+
+.msg-row__failed button:hover {
+  color: var(--danger-500);
+}
+
+.msg-day {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: var(--sp-5) 0 var(--sp-4);
+}
+
+.msg-day__label {
+  padding: 5px 13px;
+  border-radius: var(--r-full);
+  background: var(--surface-translucent);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+/* ---- Row -------------------------------------------------------------- */
+.msg-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  max-width: 100%;
+  padding: 1px 0;
+  animation: msg-in var(--dur-slow) var(--ease-out);
+}
+
+@keyframes msg-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+.msg-row--out {
+  flex-direction: row-reverse;
+}
+
+.msg-row--first {
+  margin-top: var(--sp-3);
+}
+
+.msg-row__avatar-slot {
+  width: 30px;
+  flex-shrink: 0;
+}
+
+.msg-row__stack {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  max-width: min(640px, 74%);
+}
+
+.msg-row--out .msg-row__stack {
+  align-items: flex-end;
+}
+
+.msg-row__sender {
+  padding: 0 var(--sp-3);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  color: var(--sender-color, var(--brand-400));
+}
+
+/* Selection affordance */
+.msg-row__select {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  align-self: center;
+  border-radius: var(--r-full);
+  border: 1.5px solid var(--border-strong);
+  color: transparent;
+  background: var(--surface);
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.msg-row--selected .msg-row__select {
+  background: var(--brand-500);
+  border-color: var(--brand-500);
+  color: #fff;
+}
+
+.msg-row--selected {
+  background: color-mix(in srgb, var(--brand-500) 10%, transparent);
+  border-radius: var(--r-lg);
+}
+
+/* ---- Bubble ----------------------------------------------------------- */
+.bubble {
+  position: relative;
+  padding: 8px 13px 6px;
+  border-radius: var(--r-lg);
+  font-size: var(--text-base);
+  line-height: 1.45;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  box-shadow: var(--shadow-xs);
+  transition: box-shadow var(--dur-fast) var(--ease);
+  user-select: text;
+}
+
+.msg-row--in .bubble {
+  background: var(--bubble-in);
+  border: 1px solid var(--bubble-in-border);
+  border-bottom-left-radius: var(--r-xs);
+  color: var(--text);
+}
+
+.msg-row--out .bubble {
+  background-image: var(--bubble-out);
+  color: var(--bubble-out-text);
+  border-bottom-right-radius: var(--r-xs);
+  box-shadow: var(--shadow-brand);
+}
+
+/* Consecutive messages from the same sender get softer corners. */
+.msg-row--mid.msg-row--in .bubble {
+  border-top-left-radius: var(--r-xs);
+}
+
+.msg-row--mid.msg-row--out .bubble {
+  border-top-right-radius: var(--r-xs);
+}
+
+.bubble__text {
+  white-space: pre-wrap;
+}
+
+/* A message this device holds no key for — say so rather than showing nothing. */
+.bubble__undecryptable {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-style: italic;
+  opacity: 0.72;
+}
+
+.bubble__meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  float: right;
+  margin: 6px 0 0 var(--sp-3);
+  font-size: var(--text-2xs);
+  font-weight: 550;
+  line-height: 1;
+  opacity: 0.72;
+  user-select: none;
+}
+
+.msg-row--out .bubble__meta {
+  opacity: 0.86;
+}
+
+.bubble__ticks {
+  display: inline-flex;
+  align-items: center;
+}
+
+.bubble__ticks--read {
+  color: #7ff0d0;
+}
+
+:root[data-theme="light"] .bubble__ticks--read {
+  color: #b8fce8;
+}
+
+/* ---- Selective-visibility (privacy) treatment ------------------------- */
+.bubble--restricted {
+  border: 1px solid color-mix(in srgb, var(--lock-500) 42%, transparent) !important;
+}
+
+.msg-row--out .bubble--restricted {
+  box-shadow:
+    var(--shadow-brand),
+    0 0 0 1px color-mix(in srgb, var(--lock-500) 30%, transparent);
+}
+
+/* Own line: as an inline tag the message text used to wrap around it. */
+.bubble__lock-tag {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 5px;
+  padding: 2px 8px 2px 6px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--lock-500) 20%, transparent);
+  color: var(--lock-400);
+  font-size: var(--text-2xs);
+  font-weight: 650;
+  letter-spacing: 0.01em;
+}
+
+.msg-row--out .bubble__lock-tag {
+  background: rgba(255, 255, 255, 0.2);
+  color: #fff8e6;
+}
+
+.bubble__thread-btn {
+  display: flex;
+  width: fit-content;
+  /* clear the floated timestamp so the button always starts a new line */
+  clear: both;
+  align-items: center;
+  gap: 6px;
+  margin-top: 7px;
+  padding: 5px 11px 5px 9px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--lock-500) 15%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lock-500) 34%, transparent);
+  color: var(--lock-400);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.bubble__thread-btn:hover {
+  background: color-mix(in srgb, var(--lock-500) 26%, transparent);
+  transform: translateY(-1px);
+}
+
+.msg-row--out .bubble__thread-btn {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.34);
+  color: #fff;
+}
+
+.msg-row--out .bubble__thread-btn:hover {
+  background: rgba(255, 255, 255, 0.28);
+}
+
+/* ---- Hover actions ---------------------------------------------------- */
+.msg-row__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  align-self: center;
+  opacity: 0;
+  transform: translateX(-4px);
+  transition: all var(--dur-fast) var(--ease);
+  pointer-events: none;
+}
+
+.msg-row--out .msg-row__tools {
+  transform: translateX(4px);
+}
+
+.msg-row:hover .msg-row__tools {
+  opacity: 1;
+  transform: none;
+  pointer-events: auto;
+}
+
+/* Touch devices: always available, no hover to rely on. */
+@media (hover: none) {
+  .msg-row__tools {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+}
+
+/* ---- Typing indicator ------------------------------------------------- */
+.typing {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: 24px;
+  padding: 0 var(--sp-6) var(--sp-2);
+  font-size: var(--text-xs);
+  color: var(--text-3);
+  font-weight: 550;
+  animation: fade-in var(--dur) var(--ease);
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+.typing__dots {
+  display: inline-flex;
+  gap: 3px;
+  padding: 7px 10px;
+  border-radius: var(--r-full);
+  background: var(--bubble-in);
+  border: 1px solid var(--bubble-in-border);
+}
+
+.typing__dots span {
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-full);
+  background: var(--brand-400);
+  animation: bounce-dot 1.2s var(--ease) infinite;
+}
+
+.typing__dots span:nth-child(2) {
+  animation-delay: 0.16s;
+}
+
+.typing__dots span:nth-child(3) {
+  animation-delay: 0.32s;
+}
+
+@keyframes bounce-dot {
+  0%,
+  60%,
+  100% {
+    transform: translateY(0);
+    opacity: 0.45;
+  }
+  30% {
+    transform: translateY(-4px);
+    opacity: 1;
+  }
+}
+
+/* ---- Jump to latest --------------------------------------------------- */
+.jump-latest {
+  position: absolute;
+  right: var(--sp-6);
+  bottom: var(--sp-4);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 var(--sp-3);
+  border-radius: var(--r-full);
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow-md);
+  color: var(--text-2);
+  font-size: var(--text-xs);
+  font-weight: 650;
+  animation: pop-in var(--dur) var(--ease-spring);
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.jump-latest:hover {
+  color: var(--text);
+  transform: translateY(-2px);
+}
+
+/* ==========================================================================
+   Composer
+   ========================================================================== */
+
+.composer {
+  flex-shrink: 0;
+  padding: var(--sp-2) var(--sp-4) var(--sp-4);
+}
+
+.composer__banner {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--r-md);
+  font-size: var(--text-xs);
+  font-weight: 550;
+  animation: pop-in var(--dur) var(--ease-spring);
+}
+
+.composer__banner--lock {
+  background: color-mix(in srgb, var(--lock-500) 13%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--lock-500) 32%, transparent);
+  color: var(--lock-400);
+}
+
+.composer__banner--schedule {
+  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--brand-500) 30%, transparent);
+  color: var(--brand-400);
+}
+
+.composer__banner-text {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composer__banner-clear {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-full);
+  color: inherit;
+  opacity: 0.75;
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.composer__banner-clear:hover {
+  opacity: 1;
+  background: var(--surface-hover);
+}
+
+.composer__bar {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--sp-2);
+  padding: 6px;
+  border-radius: var(--r-2xl);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sm);
+  transition:
+    border-color var(--dur) var(--ease),
+    box-shadow var(--dur) var(--ease);
+}
+
+.composer__bar:focus-within {
+  border-color: color-mix(in srgb, var(--brand-500) 55%, transparent);
+  box-shadow:
+    var(--shadow-md),
+    0 0 0 3px color-mix(in srgb, var(--brand-500) 15%, transparent);
+}
+
+.composer__input {
+  flex: 1;
+  min-width: 0;
+  max-height: 132px;
+  padding: 9px var(--sp-2);
+  background: none;
+  border: none;
+  resize: none;
+  font-size: var(--text-base);
+  line-height: 1.45;
+  color: var(--text);
+  scrollbar-width: thin;
+}
+
+.composer__input::placeholder {
+  color: var(--text-3);
+}
+
+/* The pill itself shows focus via :focus-within — a second ring inside it
+   just looks like a stray box. */
+.composer__input:focus-visible,
+.thread-composer__input:focus-visible {
+  outline: none;
+}
+
+.composer__send {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  background-image: var(--grad-brand);
+  color: #fff;
+  box-shadow: var(--shadow-brand);
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.composer__send:hover:not(:disabled) {
+  filter: brightness(1.1);
+  transform: scale(1.06);
+}
+
+.composer__send:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.composer__send:disabled {
+  background-image: none;
+  background: var(--surface-3);
+  color: var(--text-3);
+  box-shadow: none;
+}
+
+.composer__tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+/* Blocked / read-only notice */
+.composer__locked {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-radius: var(--r-lg);
+  background: var(--surface);
+  border: 1px dashed var(--border-2);
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}
+
+.composer__locked svg {
+  flex-shrink: 0;
+  color: var(--text-3);
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+
+@media (max-width: 860px) {
+  .msg-list {
+    padding: var(--sp-4) var(--sp-3) var(--sp-2);
+  }
+
+  .msg-row__stack {
+    max-width: 84%;
+  }
+
+  .composer {
+    padding: var(--sp-2) var(--sp-2) var(--sp-3);
+  }
+
+  .typing {
+    padding: 0 var(--sp-4) var(--sp-2);
+  }
+
+  .jump-latest {
+    right: var(--sp-3);
+  }
+
+  .chat-empty__art {
+    width: 88px;
+    height: 88px;
+  }
+
+  .chat-empty h2 {
+    font-size: var(--text-lg);
+  }
+}
+
+@media (max-width: 420px) {
+  .msg-row__stack {
+    max-width: 88%;
+  }
+
+  .bubble {
+    font-size: var(--text-base);
+  }
+}

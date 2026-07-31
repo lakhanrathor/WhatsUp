@@ -1,0 +1,133 @@
+/**
+ * Socket.IO fan-out helpers.
+ *
+ * Every signed-in socket joins a personal room ("user:<id>"), so the server can
+ * reach a specific member no matter which chat room they currently have open.
+ * That is what makes cross-chat toasts and live chat-list updates reliable.
+ */
+
+const userRoom = (userId) => `user:${String(userId)}`;
+
+function idOf(value) {
+  if (!value) return "";
+  return String(value._id || value);
+}
+
+function emitToUsers(io, userIds, event, payload) {
+  if (!io) return;
+  const seen = new Set();
+
+  (userIds || []).forEach((user) => {
+    const id = idOf(user);
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    io.to(userRoom(id)).emit(event, payload);
+  });
+}
+
+/**
+ * Who is actually allowed to see a message, honouring selective visibility.
+ * The sender always sees their own message.
+ */
+function audienceFor(chat, message) {
+  const members = (chat.activeMembers?.length ? chat.activeMembers : chat.members) || [];
+  const memberIds = members.map(idOf);
+  const senderId = idOf(message.senderId);
+  const listed = (message.visibleTo || []).map(idOf);
+
+  /* For encrypted messages the envelopes define who can read it, so they also
+     define who is worth notifying. */
+  if (message.encrypted && message.envelopes?.length) {
+    const holders = message.envelopes.map((envelope) => idOf(envelope.user));
+    return memberIds.filter((id) => id === senderId || holders.includes(id));
+  }
+
+  if (!message.visibilityType || message.visibilityType === "all") return memberIds;
+
+  if (message.visibilityType === "only") {
+    return memberIds.filter((id) => id === senderId || listed.includes(id));
+  }
+
+  if (message.visibilityType === "except") {
+    return memberIds.filter((id) => id === senderId || !listed.includes(id));
+  }
+
+  return memberIds;
+}
+
+/**
+ * Broadcast a new message to exactly the people entitled to read it.
+ *
+ * The payload carries everything a client needs to render the message on the
+ * spot — sender, timestamp, visibility metadata and the recipient's own
+ * envelope — so nobody has to re-download a conversation just because one
+ * message arrived.
+ */
+function broadcastMessage(io, chat, message, sender) {
+  if (!io) return;
+
+  const audience = audienceFor(chat, message);
+  const senderDoc = sender || message.senderId;
+
+  const base = {
+    chatId: String(chat._id),
+    messageId: String(message._id),
+    senderId: idOf(message.senderId),
+    sender: senderDoc?.username || "Someone",
+    senderProfilePic: senderDoc?.profilePic || null,
+    restricted: message.visibilityType === "only" || message.visibilityType === "except",
+    visibilityType: message.visibilityType || "all",
+    visibleTo: (message.visibleTo || []).map(idOf),
+    encrypted: Boolean(message.encrypted),
+    status: message.status || "sent",
+    createdAt: message.createdAt,
+  };
+
+  if (message.encrypted) {
+    /* Each member needs a *different* payload: their own envelope and nothing
+       else, so send them one at a time rather than fanning out one object. */
+    const envelopes = new Map(
+      (message.envelopes || []).map((envelope) => [
+        idOf(envelope.user),
+        { wrapped: envelope.wrapped, iv: envelope.iv },
+      ])
+    );
+
+    audience.forEach((userId) => {
+      const id = idOf(userId);
+      emitToUsers(io, [id], "receive-message", {
+        ...base,
+        ciphertext: message.ciphertext,
+        iv: message.iv,
+        ephemeralPublicKey: message.ephemeralPublicKey,
+        envelope: envelopes.get(id) || null,
+      });
+    });
+  } else {
+    emitToUsers(io, audience, "receive-message", { ...base, text: message.text });
+  }
+
+  // Members who can't read this particular message may still need their chat
+  // list re-sorted; their own list request filters the message out server-side.
+  const members = (chat.members || []).map(idOf);
+  const uninformed = members.filter((id) => !audience.includes(id));
+  emitToUsers(io, uninformed, "chat:refresh", { chatId: String(chat._id) });
+}
+
+/** Tell members their chat metadata changed (name, members, permissions…). */
+function notifyChatChanged(io, chat, extraUserIds = []) {
+  if (!io || !chat) return;
+  const members = (chat.members || []).map(idOf);
+  emitToUsers(io, [...members, ...extraUserIds], "chat:refresh", {
+    chatId: String(chat._id),
+  });
+}
+
+module.exports = {
+  userRoom,
+  idOf,
+  emitToUsers,
+  audienceFor,
+  broadcastMessage,
+  notifyChatChanged,
+};

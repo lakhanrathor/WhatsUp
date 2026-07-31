@@ -1,90 +1,82 @@
-const ScheduledMessage =
-require("../models/ScheduledMessage");
+const Chat = require("../models/Chat");
+const Message = require("../models/Message");
+const ScheduledMessage = require("../models/ScheduledMessage");
+const { broadcastMessage, idOf } = require("../lib/realtime");
 
-const Message =
-require("../models/Message");
+/**
+ * Runs on an interval from server.js: turns due scheduled messages into real
+ * messages, then pushes them to the same audience a live message would reach.
+ */
+async function processScheduledMessages(io) {
+  try {
+    const due = await ScheduledMessage.find({
+      status: "scheduled",
+      scheduledFor: { $lte: new Date() },
+    });
 
-async function processScheduledMessages(io){
+    for (const scheduled of due) {
+      // Claim it first so overlapping ticks can't send the same message twice.
+      const claimed = await ScheduledMessage.findOneAndUpdate(
+        { _id: scheduled._id, status: "scheduled" },
+        { status: "sent" },
+        { new: true }
+      );
+      if (!claimed) continue;
 
-try{
+      const chat = await Chat.findById(claimed.chatId);
+      if (!chat) continue;
 
-const now = new Date();
+      const message = new Message({
+        chatId: claimed.chatId,
+        senderId: claimed.senderId,
+        visibilityType: claimed.visibilityType || "all",
+        visibleTo: claimed.visibleTo || [],
+        status: "sent",
+        createdAt: new Date(),
+      });
 
-const messages =
-await ScheduledMessage.find({
+      /* Carry the sealed body across untouched — the worker has no keys and
+         never needs any. */
+      if (claimed.encrypted) {
+        message.encrypted = true;
+        message.ciphertext = claimed.ciphertext;
+        message.iv = claimed.iv;
+        message.ephemeralPublicKey = claimed.ephemeralPublicKey;
+        message.envelopes = (claimed.envelopes || []).map((envelope) => ({
+          user: envelope.user,
+          wrapped: envelope.wrapped,
+          iv: envelope.iv,
+        }));
+        message.cryptoVersion = claimed.cryptoVersion || 1;
+      } else {
+        message.text = claimed.text;
+      }
 
-status:"scheduled",
+      await message.save();
 
-scheduledFor:{
-$lte:now
+      /* Keep the chat list accurate: unread counts + last message. */
+      (chat.members || []).forEach((member) => {
+        const memberId = idOf(member);
+        if (memberId === idOf(claimed.senderId)) return;
+        const current = chat.unreadCounts.get(memberId) || 0;
+        chat.unreadCounts.set(memberId, current + 1);
+      });
+
+      chat.lastMessage = message._id;
+      chat.updatedAt = new Date();
+      chat.hiddenFor = [];
+      await chat.save();
+
+      const created = await Message.findById(message._id).populate(
+        "senderId",
+        "username email profilePic"
+      );
+
+      broadcastMessage(io, chat, created, created.senderId);
+    }
+  } catch (error) {
+    console.error("Scheduled worker error:", error.message);
+  }
 }
 
-});
-
-for(const scheduled of messages){
-
-const message =
-new Message({
-
-chatId:scheduled.chatId,
-
-senderId:scheduled.senderId,
-
-text:scheduled.text,
-
-visibilityType:scheduled.visibilityType,
-
-visibleTo:scheduled.visibleTo,
-
-createdAt:new Date()
-
-});
-
-await message.save();
-
-scheduled.status="sent";
-
-await scheduled.save();
-
-/* Notify Users */
-
-io.to(
-scheduled.chatId.toString()
-).emit(
-
-"receive-message",
-
-{
-
-chatId:
-scheduled.chatId.toString(),
-
-senderId:
-scheduled.senderId,
-
-text:
-scheduled.text
-
-}
-
-);
-
-}
-
-}
-catch(error){
-
-console.log(
-
-"Scheduled Worker Error:",
-
-error
-
-);
-
-}
-
-}
-
-module.exports =
-processScheduledMessages;
+module.exports = processScheduledMessages;

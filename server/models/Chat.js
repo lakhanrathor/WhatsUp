@@ -70,7 +70,11 @@ const chatSchema = new mongoose.Schema({
     default:Date.now
   },
 
-  // 👇 ADD HERE
+  // Bumped on every new message so chat lists can sort by recent activity.
+  updatedAt:{
+    type:Date,
+    default:Date.now
+  },
 
   lastMessage:{
     type:mongoose.Schema.Types.ObjectId,
@@ -84,7 +88,11 @@ const chatSchema = new mongoose.Schema({
     default:{}
   }
 
-}); // <-- Schema ends here
+});
+
+// The chat-list query filters by membership and sorts by recent activity.
+chatSchema.index({ activeMembers: 1, updatedAt: -1 });
+chatSchema.index({ members: 1, updatedAt: -1 });
 
 module.exports =
 mongoose.model(
