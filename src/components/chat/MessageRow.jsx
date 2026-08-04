@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
+import { hasPhoto, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { isRestricted, restrictionLabel } from "../../lib/chat";
 
@@ -63,9 +64,11 @@ export default function MessageRow({
 }) {
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
+  const { openPhoto } = usePhotoViewer();
 
   const sender = message.senderId?.username || "Unknown";
   const restricted = isRestricted(message);
+  const senderPhoto = message.senderId?.profilePic;
 
   const startLongPress = () => {
     longPressedRef.current = false;
@@ -114,12 +117,36 @@ export default function MessageRow({
       {!isMine && (
         <span className="msg-row__avatar-slot">
           {isGroupStart && chat?.type === "group" && (
-            <Avatar
-              name={sender}
-              src={message.senderId?.profilePic}
-              seed={message.senderId?._id || sender}
-              size={30}
-            />
+            /* While selecting, the tap belongs to the row — let it bubble. */
+            hasPhoto(senderPhoto) && !selectionMode ? (
+              <button
+                type="button"
+                className="avatar-zoom"
+                aria-label={`View ${sender}'s photo`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  openPhoto({
+                    src: senderPhoto,
+                    name: sender,
+                    seed: message.senderId?._id || sender,
+                  });
+                }}
+              >
+                <Avatar
+                  name={sender}
+                  src={senderPhoto}
+                  seed={message.senderId?._id || sender}
+                  size={30}
+                />
+              </button>
+            ) : (
+              <Avatar
+                name={sender}
+                src={senderPhoto}
+                seed={message.senderId?._id || sender}
+                size={30}
+              />
+            )
           )}
         </span>
       )}

@@ -39,6 +39,8 @@ export default function Modal({
 
     const onKeyDown = (event) => {
       if (event.key === "Escape") {
+        // A photo viewer on top owns Escape until it closes.
+        if (document.documentElement.dataset.lightbox === "open") return;
         event.stopPropagation();
         onCloseRef.current?.();
         return;

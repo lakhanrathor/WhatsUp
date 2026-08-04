@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
+import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { listTimestamp, sameId } from "../../lib/format";
 import {
   chatAvatarSeed,
@@ -25,12 +26,15 @@ export default function ChatListItem({
 }) {
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
+  const { openPhoto } = usePhotoViewer();
 
   const name = chatDisplayName(chat, userId);
   const unread = unreadCount(chat, userId);
   const isGroup = chat.type === "group";
   const partner = chatPartner(chat, userId);
   const last = chat.lastMessage;
+  const photo = chatAvatarSrc(chat, userId);
+  const zoomable = hasPhoto(photo);
 
   const startLongPress = () => {
     longPressedRef.current = false;
@@ -46,13 +50,21 @@ export default function ChatListItem({
     timerRef.current = null;
   };
 
-  const handleClick = () => {
+  const handleClick = (event) => {
     if (longPressedRef.current) {
       longPressedRef.current = false;
       return;
     }
-    if (selectionMode) onToggleSelect();
-    else onOpen();
+    if (selectionMode) {
+      onToggleSelect();
+      return;
+    }
+    /* Tapping the picture shows the picture; tapping the row opens the chat. */
+    if (zoomable && isAvatarTarget(event)) {
+      openPhoto({ src: photo, name, seed: chatAvatarSeed(chat, userId) });
+      return;
+    }
+    onOpen();
   };
 
   let preview = isGroup ? "No messages yet" : "Say hello 👋";
@@ -93,11 +105,12 @@ export default function ChatListItem({
     >
       <Avatar
         name={name}
-        src={chatAvatarSrc(chat, userId)}
+        src={photo}
         seed={chatAvatarSeed(chat, userId)}
         group={isGroup}
         size={46}
         presence={isGroup ? undefined : isOnline(partner?._id)}
+        className={zoomable && !selectionMode ? "avatar--zoomable" : ""}
       />
 
       <span className="chat-item__body">

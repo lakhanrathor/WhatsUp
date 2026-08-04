@@ -91,6 +91,8 @@
      user deliberately opened must always win the click. */
   --z-toast: 70;
   --z-modal: 90;
+  /* Above dialogs: a photo can be opened from inside one. */
+  --z-lightbox: 110;
 }
 
 /* ==========================  DARK (default)  ============================= */

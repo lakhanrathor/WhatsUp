@@ -806,3 +806,117 @@ button.user-row:active {
 .switch--on::after {
   transform: translateX(18px);
 }
+
+/* ==========================================================================
+   Photo lightbox — a full-screen look at somebody's profile picture
+   ========================================================================== */
+
+.lightbox {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-lightbox);
+  display: grid;
+  place-items: center;
+  padding: 72px var(--sp-4) var(--sp-6);
+  background: rgba(4, 6, 10, 0.92);
+  backdrop-filter: blur(6px);
+  animation: lightbox-in var(--dur) var(--ease-out);
+}
+
+.lightbox__bar {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent);
+}
+
+.lightbox__name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: #fff;
+  font-size: var(--text-md);
+  font-weight: 600;
+}
+
+.lightbox__close {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.lightbox__close:hover {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+.lightbox__img {
+  max-width: min(560px, 92vw);
+  max-height: 78vh;
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow-lg);
+  animation: lightbox-zoom var(--dur-slow) var(--ease-out);
+}
+
+.lightbox__placeholder {
+  display: grid;
+  justify-items: center;
+  gap: var(--sp-4);
+  animation: lightbox-zoom var(--dur-slow) var(--ease-out);
+}
+
+.lightbox__placeholder p {
+  color: rgba(255, 255, 255, 0.62);
+  font-size: var(--text-sm);
+}
+
+@keyframes lightbox-in {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes lightbox-zoom {
+  from {
+    opacity: 0;
+    transform: scale(0.9);
+  }
+}
+
+/* An avatar that opens the lightbox — only ever rendered when there's a real
+   photo behind it, so the cursor is never a lie. */
+.avatar--zoomable {
+  cursor: zoom-in;
+}
+
+.avatar-zoom {
+  display: block;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  cursor: zoom-in;
+}
+
+.avatar-zoom:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lightbox,
+  .lightbox__img,
+  .lightbox__placeholder {
+    animation: none;
+  }
+}

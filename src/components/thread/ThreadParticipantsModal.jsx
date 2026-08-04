@@ -65,6 +65,7 @@ export default function ThreadParticipantsModal({
             <UserRow
               key={person._id || person.username}
               user={person}
+              viewPhoto
               subtitle={isAuthor ? "Started this thread" : person.email || "Can see this thread"}
               presence={isOnline(person._id)}
               badge={

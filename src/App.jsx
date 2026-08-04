@@ -2,6 +2,7 @@ import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-route
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { ChatProvider } from "./context/ChatContext";
 import { DialogProvider } from "./context/DialogContext";
+import { PhotoViewerProvider } from "./context/PhotoViewerContext";
 import { SocketProvider } from "./context/SocketContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
@@ -28,41 +29,43 @@ export default function App() {
     <ThemeProvider>
       <ToastProvider>
         <DialogProvider>
-          <AuthProvider>
-            <BrowserRouter>
-              <Routes>
-                <Route
-                  path="/login"
-                  element={
-                    <GuestOnly>
-                      <Login />
-                    </GuestOnly>
-                  }
-                />
-                <Route
-                  path="/signup"
-                  element={
-                    <GuestOnly>
-                      <Signup />
-                    </GuestOnly>
-                  }
-                />
-                <Route
-                  path="/"
-                  element={
-                    <RequireAuth>
-                      <SocketProvider>
-                        <ChatProvider>
-                          <ChatApp />
-                        </ChatProvider>
-                      </SocketProvider>
-                    </RequireAuth>
-                  }
-                />
-                <Route path="*" element={<Navigate to="/" replace />} />
-              </Routes>
-            </BrowserRouter>
-          </AuthProvider>
+          <PhotoViewerProvider>
+            <AuthProvider>
+              <BrowserRouter>
+                <Routes>
+                  <Route
+                    path="/login"
+                    element={
+                      <GuestOnly>
+                        <Login />
+                      </GuestOnly>
+                    }
+                  />
+                  <Route
+                    path="/signup"
+                    element={
+                      <GuestOnly>
+                        <Signup />
+                      </GuestOnly>
+                    }
+                  />
+                  <Route
+                    path="/"
+                    element={
+                      <RequireAuth>
+                        <SocketProvider>
+                          <ChatProvider>
+                            <ChatApp />
+                          </ChatProvider>
+                        </SocketProvider>
+                      </RequireAuth>
+                    }
+                  />
+                  <Route path="*" element={<Navigate to="/" replace />} />
+                </Routes>
+              </BrowserRouter>
+            </AuthProvider>
+          </PhotoViewerProvider>
         </DialogProvider>
       </ToastProvider>
     </ThemeProvider>

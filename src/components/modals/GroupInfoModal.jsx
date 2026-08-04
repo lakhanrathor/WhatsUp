@@ -148,6 +148,7 @@ export default function GroupInfoModal({
             <UserRow
               key={member._id}
               user={member}
+              viewPhoto
               presence={isOnline(member._id)}
               subtitle={sameId(member, user.id) ? "You" : member.email}
               badge={

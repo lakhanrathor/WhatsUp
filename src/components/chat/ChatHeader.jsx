@@ -6,6 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { canEncryptChat } from "../../lib/messageCrypto";
+import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
@@ -30,6 +31,7 @@ export default function ChatHeader({
   onForwardMessages,
 }) {
   const { isOnline } = useSocket();
+  const { openPhoto } = usePhotoViewer();
   const { getKeys } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
@@ -50,6 +52,9 @@ export default function ChatHeader({
   const name = chat ? chatDisplayName(chat, userId) : draftPartner?.username || "New chat";
   const selectionCount = selectedMessageIds.length;
   const encrypted = canEncryptChat(chat, userId, getKeys());
+  const headPhoto = chat ? chatAvatarSrc(chat, userId) : partner?.profilePic;
+  const headSeed = chat ? chatAvatarSeed(chat, userId) : partner?._id;
+  const zoomable = hasPhoto(headPhoto);
 
   const subtitle = (() => {
     if (typingNames.length) {
@@ -204,16 +209,24 @@ export default function ChatHeader({
       <button
         type="button"
         className="chat-head__identity"
-        onClick={isGroup ? onOpenGroupInfo : undefined}
+        onClick={(event) => {
+          /* The avatar enlarges the photo; the rest of the strip opens info. */
+          if (zoomable && isAvatarTarget(event)) {
+            openPhoto({ src: headPhoto, name, seed: headSeed });
+            return;
+          }
+          if (isGroup) onOpenGroupInfo();
+        }}
         aria-label={isGroup ? "Group info" : name}
       >
         <Avatar
           name={name}
-          src={chat ? chatAvatarSrc(chat, userId) : partner?.profilePic}
-          seed={chat ? chatAvatarSeed(chat, userId) : partner?._id}
+          src={headPhoto}
+          seed={headSeed}
           group={isGroup}
           size={40}
           presence={isGroup ? undefined : isOnline(partner?._id)}
+          className={zoomable ? "avatar--zoomable" : ""}
         />
         <span className="panel-head__title">
           <h2>{name}</h2>
