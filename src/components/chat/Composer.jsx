@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import Icon from "../ui/Icon";
 import { useChat } from "../../context/ChatContext";
 import { useToast } from "../../context/ToastContext";
-import { scheduleStamp } from "../../lib/format";
+import { sameId, scheduleStamp } from "../../lib/format";
 import { sendPermission } from "../../lib/chat";
 
 export default function Composer({
@@ -25,6 +25,8 @@ export default function Composer({
     notifyStopTyping,
     composerText: text,
     setComposerText: setText,
+    replyTarget,
+    setReplyTarget,
   } = useChat();
   const toast = useToast();
 
@@ -33,6 +35,11 @@ export default function Composer({
 
   const permission = sendPermission(chat, userId);
   const hasScheduled = scheduledMessages.length > 0;
+
+  /* Starting a reply should put the cursor where you're about to type. */
+  useEffect(() => {
+    if (replyTarget) inputRef.current?.focus();
+  }, [replyTarget]);
 
   /* Auto-grow the textarea up to its CSS max-height. */
   useEffect(() => {
@@ -122,6 +129,36 @@ export default function Composer({
 
   return (
     <div className="composer">
+      {replyTarget && (
+        <div className="composer__reply">
+          <span className="composer__reply-bar" />
+          <span className="composer__reply-body">
+            <span className="composer__reply-author">
+              Replying to{" "}
+              {sameId(replyTarget.senderId, userId)
+                ? "yourself"
+                : replyTarget.senderId?.username || "a message"}
+            </span>
+            <span className="composer__reply-text">
+              {replyTarget.decryptError || !replyTarget.text ? (
+                <em>Message unavailable</em>
+              ) : (
+                replyTarget.text
+              )}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="composer__banner-clear"
+            onClick={() => setReplyTarget(null)}
+            aria-label="Cancel reply"
+            title="Cancel reply"
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      )}
+
       {visibility && (
         <div className="composer__banner composer__banner--lock">
           <Icon name={visibility.type === "only" ? "lock" : "eyeOff"} size={14} />

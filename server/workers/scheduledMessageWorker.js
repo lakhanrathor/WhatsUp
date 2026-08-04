@@ -1,3 +1,5 @@
+const mongoose = require("mongoose");
+
 const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const ScheduledMessage = require("../models/ScheduledMessage");
@@ -8,6 +10,10 @@ const { broadcastMessage, idOf } = require("../lib/realtime");
  * messages, then pushes them to the same audience a live message would reach.
  */
 async function processScheduledMessages(io) {
+  /* Nothing to do without a database, and retrying every few seconds would
+     otherwise bury the real connection error in timeout noise. */
+  if (mongoose.connection.readyState !== 1) return;
+
   try {
     const due = await ScheduledMessage.find({
       status: "scheduled",

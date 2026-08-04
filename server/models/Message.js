@@ -36,6 +36,24 @@ required: bodyRequired
 /* ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion, encrypted */
 ...ENCRYPTED_FIELDS,
 
+/**
+ * The message this one is a reply to. Only the reference is stored — the quoted
+ * text is never copied, so a reader who has no key for the original sees a
+ * placeholder rather than leaked plaintext.
+ */
+replyTo:{
+type:
+mongoose.Schema.Types.ObjectId,
+ref:"Message",
+default:null
+},
+
+/** Set on a copy created by forwarding, so the UI can label it. */
+forwarded:{
+type:Boolean,
+default:false
+},
+
 status:{
 
     type:String,

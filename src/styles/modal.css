@@ -133,6 +133,14 @@
   flex: 1;
 }
 
+/* Several distinct choices read better stacked than crammed into a row. */
+.modal__foot-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  width: 100%;
+}
+
 .modal__foot--split {
   justify-content: space-between;
 }
@@ -531,6 +539,153 @@ button.user-row:active {
   font-size: var(--text-xs);
   color: var(--text-3);
   line-height: 1.5;
+}
+
+/* ---- image cropper ----------------------------------------------------- */
+
+.cropper {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-4);
+  padding-bottom: var(--sp-2);
+}
+
+.cropper__stage {
+  position: relative;
+  width: 100%;
+  height: min(320px, 52vh);
+  flex-shrink: 0;
+  border-radius: var(--r-lg);
+  background:
+    repeating-conic-gradient(var(--surface-2) 0% 25%, var(--surface-3) 0% 50%) 50% / 20px 20px;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+}
+
+.cropper__img {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: center;
+  pointer-events: none;
+  -webkit-user-drag: none;
+}
+
+/**
+ * The crop frame. A very large spread shadow dims everything outside it, which
+ * is how phone crop tools show what's being kept.
+ */
+.cropper__frame {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(6, 8, 14, 0.62);
+  outline: 1.5px solid rgba(255, 255, 255, 0.95);
+  cursor: move;
+}
+
+.cropper__grid {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.35) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.35) 1px, transparent 1px);
+  background-size: 100% 33.333%, 33.333% 100%;
+  background-position: 0 33.333%, 33.333% 0;
+  background-repeat: repeat;
+  opacity: 0.55;
+}
+
+/** Shows the round area the avatar will actually display. Sized in JS. */
+.cropper__circle {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  border-radius: var(--r-full);
+  border: 1.5px dashed rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+/* ---- resize handles --------------------------------------------------- */
+.cropper__handle {
+  position: absolute;
+  width: 22px;
+  height: 22px;
+  /* Generous hit area for touch; the visible mark is drawn with ::after. */
+  display: grid;
+  place-items: center;
+}
+
+.cropper__handle::after {
+  content: "";
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.5);
+}
+
+/* corners — chunky L-shaped marks */
+.cropper__handle--nw,
+.cropper__handle--ne,
+.cropper__handle--se,
+.cropper__handle--sw {
+  width: 26px;
+  height: 26px;
+}
+
+.cropper__handle--nw::after,
+.cropper__handle--ne::after,
+.cropper__handle--se::after,
+.cropper__handle--sw::after {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  background: #fff;
+}
+
+/* edges — short bars */
+.cropper__handle--n::after,
+.cropper__handle--s::after {
+  width: 20px;
+  height: 5px;
+}
+
+.cropper__handle--e::after,
+.cropper__handle--w::after {
+  width: 5px;
+  height: 20px;
+}
+
+.cropper__handle--nw { left: -13px; top: -13px; cursor: nwse-resize; }
+.cropper__handle--ne { right: -13px; top: -13px; cursor: nesw-resize; }
+.cropper__handle--se { right: -13px; bottom: -13px; cursor: nwse-resize; }
+.cropper__handle--sw { left: -13px; bottom: -13px; cursor: nesw-resize; }
+
+.cropper__handle--n { top: -11px; left: 50%; margin-left: -11px; cursor: ns-resize; }
+.cropper__handle--s { bottom: -11px; left: 50%; margin-left: -11px; cursor: ns-resize; }
+.cropper__handle--w { left: -11px; top: 50%; margin-top: -11px; cursor: ew-resize; }
+.cropper__handle--e { right: -11px; top: 50%; margin-top: -11px; cursor: ew-resize; }
+
+/* ---- toolbar ---------------------------------------------------------- */
+.cropper__toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  width: 100%;
+  flex-wrap: wrap;
+}
+
+.cropper__tools {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+
+.cropper__hint {
+  font-size: var(--text-2xs);
+  color: var(--text-3);
+  text-align: center;
 }
 
 /* ---- encryption info dialog -------------------------------------------- */

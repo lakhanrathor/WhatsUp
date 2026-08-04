@@ -63,6 +63,7 @@ export default function ChatView({
   onOpenSchedule,
   onOpenScheduledList,
   onOpenEncryptionInfo,
+  onForwardMessages,
 }) {
   const { getKeys } = useAuth();
   const {
@@ -79,6 +80,7 @@ export default function ChatView({
     loadOlderMessages,
     retryMessage,
     discardMessage,
+    setReplyTarget,
   } = useChat();
 
   const hasConversation = Boolean(activeChat || draftPartner);
@@ -105,6 +107,7 @@ export default function ChatView({
         onOpenGroupInfo={onOpenGroupInfo}
         onOpenScheduledList={onOpenScheduledList}
         onOpenEncryptionInfo={onOpenEncryptionInfo}
+        onForwardMessages={onForwardMessages}
       />
 
       <MessageList
@@ -121,6 +124,8 @@ export default function ChatView({
         onLoadOlder={loadOlderMessages}
         onRetry={retryMessage}
         onDiscard={discardMessage}
+        onReply={setReplyTarget}
+        onForward={(message) => onForwardMessages([message._id])}
         notice={
           activeChat ? (
             <EncryptionNotice

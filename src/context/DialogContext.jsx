@@ -34,9 +34,22 @@ export function DialogProvider({ children }) {
     });
   }, []);
 
-  const api = useMemo(() => ({ confirm, prompt }), [confirm, prompt]);
+  /**
+   * More than two ways forward — resolves with the chosen action's `id`, or null
+   * if the user backs out. Used where "confirm or cancel" can't express the
+   * choice, e.g. deleting a message for yourself versus for everyone.
+   */
+  const choose = useCallback((options) => {
+    setDialog({ kind: "choose", ...options });
+    return new Promise((resolve) => {
+      resolver.current = resolve;
+    });
+  }, []);
+
+  const api = useMemo(() => ({ confirm, prompt, choose }), [confirm, prompt, choose]);
 
   const isPrompt = dialog?.kind === "prompt";
+  const isChoice = dialog?.kind === "choose";
   const trimmed = value.trim();
   const canSubmit = !isPrompt || trimmed.length > 0;
 
@@ -45,36 +58,66 @@ export function DialogProvider({ children }) {
     close(isPrompt ? trimmed : true);
   };
 
+  /** Cancelling resolves with the "nothing happened" value for each kind. */
+  const dismissValue = () => {
+    if (isPrompt) return null;
+    if (isChoice) return null;
+    return false;
+  };
+
   return (
     <DialogContext.Provider value={api}>
       {children}
 
       <Modal
         open={Boolean(dialog)}
-        onClose={() => close(isPrompt ? null : false)}
+        onClose={() => close(dismissValue())}
         title={dialog?.title}
         desc={dialog?.message}
         icon={dialog?.icon || (dialog?.tone === "danger" ? "alert" : "info")}
         iconTone={dialog?.tone === "danger" ? "danger" : dialog?.tone || "brand"}
         width="420px"
         footer={
-          <>
-            <button
-              type="button"
-              className="btn btn--secondary"
-              onClick={() => close(isPrompt ? null : false)}
-            >
-              {dialog?.cancelLabel || "Cancel"}
-            </button>
-            <button
-              type="button"
-              className={`btn ${dialog?.tone === "danger" ? "btn--danger" : "btn--primary"}`}
-              onClick={submit}
-              disabled={!canSubmit}
-            >
-              {dialog?.confirmLabel || (isPrompt ? "Save" : "Confirm")}
-            </button>
-          </>
+          isChoice ? (
+            /* Stacked, so each option reads as its own decision. */
+            <div className="modal__foot-stack">
+              {(dialog.actions || []).map((action) => (
+                <button
+                  key={action.id}
+                  type="button"
+                  className={`btn btn--block btn--${action.tone || "secondary"}`}
+                  onClick={() => close(action.id)}
+                >
+                  {action.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                className="btn btn--ghost btn--block"
+                onClick={() => close(null)}
+              >
+                {dialog.cancelLabel || "Cancel"}
+              </button>
+            </div>
+          ) : (
+            <>
+              <button
+                type="button"
+                className="btn btn--secondary"
+                onClick={() => close(dismissValue())}
+              >
+                {dialog?.cancelLabel || "Cancel"}
+              </button>
+              <button
+                type="button"
+                className={`btn ${dialog?.tone === "danger" ? "btn--danger" : "btn--primary"}`}
+                onClick={submit}
+                disabled={!canSubmit}
+              >
+                {dialog?.confirmLabel || (isPrompt ? "Save" : "Confirm")}
+              </button>
+            </>
+          )
         }
       >
         {isPrompt && (

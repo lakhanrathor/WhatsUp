@@ -1,5 +1,5 @@
 const dotenv = require("dotenv");
-dotenv.config();
+dotenv.config({ quiet: true });
 
 const fs = require("fs");
 const http = require("http");
@@ -28,11 +28,42 @@ const io = new Server(server, { cors: { origin: "*" } });
 // Routes emit realtime events through this instance.
 app.set("io", io);
 
+// Render / Heroku / Fly terminate TLS in front of the app.
+app.set("trust proxy", 1);
+
 app.use(cors());
 // Chat lists and message pages are JSON-heavy and compress 5-8x.
 app.use(compression());
 app.use(express.json({ limit: "2mb" }));
 app.use(express.urlencoded({ extended: true }));
+
+/* ------------------------------- health --------------------------------- */
+
+const DB_STATES = ["disconnected", "connected", "connecting", "disconnecting"];
+
+/** Registered before the database guard so it always answers. */
+app.get("/api/health", (req, res) => {
+  const state = mongoose.connection.readyState;
+  res.status(state === 1 ? 200 : 503).json({
+    ok: state === 1,
+    db: DB_STATES[state] || "unknown",
+  });
+});
+
+/**
+ * Without a database every request would otherwise sit in Mongoose's buffer
+ * until it timed out, so a misconfigured deployment looks like a hang instead of
+ * an error. Answer immediately and say what's wrong.
+ */
+app.use("/api", (req, res, next) => {
+  const state = mongoose.connection.readyState;
+  // 1 = connected, 2 = connecting (a brief window at boot; let it buffer).
+  if (state === 1 || state === 2) return next();
+
+  return res.status(503).json({
+    message: "The server can't reach its database right now. Please try again shortly.",
+  });
+});
 
 /* ----------------------------- API routes ------------------------------- */
 
@@ -40,13 +71,6 @@ app.use("/api/auth", authRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/thread", threadRoutes);
 app.use("/api/scheduled", scheduledMessageRoutes);
-
-app.get("/api/health", (req, res) => {
-  res.json({
-    ok: true,
-    db: mongoose.connection.readyState === 1 ? "connected" : "disconnected",
-  });
-});
 
 /* --------------------- Built React app (production) --------------------- */
 
@@ -88,10 +112,134 @@ if (hasBuild) {
 
 /* ------------------------------- Database ------------------------------- */
 
-mongoose
-  .connect(process.env.MONGO_URI)
-  .then(() => console.log("MongoDB connected"))
-  .catch((error) => console.error("MongoDB connection failed:", error.message));
+/**
+ * Hosting dashboards get named differently from project to project, and a key
+ * that doesn't match leaves `MONGO_URI` undefined with no clue why. Accept the
+ * common spellings and report which one was used.
+ */
+const MONGO_KEYS = ["MONGO_URI", "MONGO_URL", "MONGODB_URI", "MONGODB_URL", "DATABASE_URL"];
+
+function resolveMongoUri() {
+  for (const key of MONGO_KEYS) {
+    const value = process.env[key];
+    if (value && String(value).trim()) return { key, uri: String(value).trim() };
+  }
+  return { key: null, uri: "" };
+}
+
+/** Safe to log: keeps the shape, hides the password. */
+function maskUri(uri) {
+  return String(uri).replace(/(\/\/[^:/@]*:)[^@]*(@)/, "$1***$2");
+}
+
+/**
+ * Check the connection string before handing it to the driver. A malformed URI
+ * surfaces as an opaque DNS error ("querySrv ENOTFOUND _mongodb._tcp.5"), so
+ * name the actual problem instead.
+ */
+function describeMongoUri(uri) {
+  if (!uri) {
+    return "MONGO_URI is not set. Add it to your host's environment variables.";
+  }
+  if (!/^mongodb(\+srv)?:\/\//.test(uri)) {
+    return "MONGO_URI must start with mongodb:// or mongodb+srv://.";
+  }
+  if (/<[^>]*>/.test(uri)) {
+    return "MONGO_URI still contains a <placeholder> — substitute the real value.";
+  }
+  if (/\s/.test(uri)) {
+    return "MONGO_URI contains a space or line break — it was probably pasted with extra characters.";
+  }
+
+  const afterScheme = uri.slice(uri.indexOf("://") + 3);
+  const credentialsEnd = afterScheme.lastIndexOf("@");
+  const hostPart = credentialsEnd >= 0 ? afterScheme.slice(credentialsEnd + 1) : afterScheme;
+  const host = hostPart.split(/[/?]/)[0];
+
+  if (!host) return "MONGO_URI has no host.";
+
+  if (uri.startsWith("mongodb+srv://")) {
+    if (!host.includes(".")) {
+      return (
+        `MONGO_URI's host is "${host}", which isn't a real hostname. A +srv host looks ` +
+        "like cluster0.xxxxx.mongodb.net. If your username or password contains " +
+        "@ : / ? # or %, percent-encode it (@ becomes %40) — an unescaped one splits " +
+        "the URI in the wrong place."
+      );
+    }
+    if (/:\d+$/.test(host)) {
+      return "A mongodb+srv:// URI must not include a port number.";
+    }
+  }
+
+  return null;
+}
+
+const MONGO_OPTIONS = {
+  // Fail in a few seconds rather than hanging on an unreachable cluster.
+  serverSelectionTimeoutMS: 8000,
+  // Cap how long a query waits for a connection before erroring.
+  bufferTimeoutMS: 5000,
+};
+
+let dbAttempt = 0;
+
+async function connectToMongo() {
+  const { key, uri } = resolveMongoUri();
+
+  if (!uri) {
+    const present = MONGO_KEYS.filter((k) => k in process.env);
+    console.error(
+      `\n  CONFIG ERROR: no connection string found. Set one of: ${MONGO_KEYS.join(", ")}.`
+    );
+    console.error(
+      present.length
+        ? `  (${present.join(", ")} exist but are empty.)\n`
+        : "  (None of those variables are defined in this environment.)\n"
+    );
+    return; // nothing to retry against
+  }
+
+  // Shows at a glance whether the server got the value you think it did.
+  console.log(`Using ${key}=${maskUri(uri)}`);
+
+  const problem = describeMongoUri(uri);
+  if (problem) console.error(`\n  CONFIG ERROR: ${problem}\n`);
+
+  try {
+    await mongoose.connect(uri, MONGO_OPTIONS);
+    dbAttempt = 0;
+    console.log("MongoDB connected");
+  } catch (error) {
+    dbAttempt += 1;
+    const delay = Math.min(30000, 2000 * dbAttempt);
+    console.error(`MongoDB connection failed (attempt ${dbAttempt}): ${error.message}`);
+
+    if (/ENOTFOUND|EAI_AGAIN|querySrv/.test(error.message)) {
+      console.error(
+        "  → DNS could not resolve the cluster. Check MONGO_URI's hostname, and that " +
+          "any special characters in the password are percent-encoded."
+      );
+    } else if (/authentication failed|bad auth/i.test(error.message)) {
+      console.error("  → The cluster was reached but rejected the credentials.");
+    } else if (/timed out|ETIMEDOUT/i.test(error.message)) {
+      console.error(
+        "  → The cluster was found but wouldn't accept the connection. On MongoDB " +
+          "Atlas, allow your host's IPs under Network Access (0.0.0.0/0 for a " +
+          "platform with rotating IPs)."
+      );
+    }
+
+    console.error(`  Retrying in ${delay / 1000}s…`);
+    setTimeout(connectToMongo, delay);
+  }
+}
+
+/* Recover automatically once the configuration or the cluster is fixed. */
+mongoose.connection.on("disconnected", () => console.warn("MongoDB disconnected"));
+mongoose.connection.on("reconnected", () => console.log("MongoDB reconnected"));
+
+connectToMongo();
 
 /* ------------------------------- Realtime ------------------------------- */
 

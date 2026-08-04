@@ -4,6 +4,7 @@ import ChatView from "../components/chat/ChatView";
 import ThreadPanel from "../components/thread/ThreadPanel";
 import AudienceModal from "../components/modals/AudienceModal";
 import EncryptionInfoModal from "../components/modals/EncryptionInfoModal";
+import ForwardModal from "../components/modals/ForwardModal";
 import GroupInfoModal from "../components/modals/GroupInfoModal";
 import MemberPickerModal from "../components/modals/MemberPickerModal";
 import NewChatModal from "../components/modals/NewChatModal";
@@ -36,6 +37,8 @@ export default function ChatApp() {
 
   const [modal, setModal] = useState(null);
   const [pickerMode, setPickerMode] = useState("add");
+  /** Messages queued for the forward picker. */
+  const [forwarding, setForwarding] = useState([]);
 
   const chatOpen = Boolean(activeChatId || draftPartner);
   const pushedHistoryRef = useRef(false);
@@ -66,6 +69,11 @@ export default function ChatApp() {
   }, [isMobile, closeChat]);
 
   const closeModal = useCallback(() => setModal(null), []);
+
+  const openForward = useCallback((messageIds) => {
+    setForwarding(messageIds.map(String));
+    setModal("forward");
+  }, []);
 
   const openMemberPicker = useCallback((mode) => {
     setPickerMode(mode);
@@ -118,6 +126,7 @@ export default function ChatApp() {
         onOpenSchedule={() => setModal("schedule")}
         onOpenScheduledList={() => setModal("scheduledList")}
         onOpenEncryptionInfo={() => setModal("encryption")}
+        onForwardMessages={openForward}
       />
 
       {thread && <ThreadPanel />}
@@ -161,6 +170,12 @@ export default function ChatApp() {
         onClose={closeModal}
         chat={activeChat}
         userId={user.id}
+      />
+
+      <ForwardModal
+        open={modal === "forward"}
+        onClose={closeModal}
+        messageIds={forwarding}
       />
 
       <ScheduleModal open={modal === "schedule"} onClose={closeModal} />

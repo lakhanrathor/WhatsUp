@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from "../ui/Menu";
+import ImageCropModal from "../modals/ImageCropModal";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
 import { useSocket } from "../../context/SocketContext";
@@ -21,8 +22,10 @@ export default function ProfileRow({ onOpenSettings }) {
   const fileRef = useRef(null);
   const [uploading, setUploading] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  /** The picked file, held while the user frames it in the cropper. */
+  const [pending, setPending] = useState(null);
 
-  const pickFile = async (event) => {
+  const pickFile = (event) => {
     const file = event.target.files?.[0];
     event.target.value = "";
     if (!file) return;
@@ -36,11 +39,17 @@ export default function ProfileRow({ onOpenSettings }) {
       return;
     }
 
+    // Nothing is uploaded until the crop is confirmed.
+    setPending(file);
+  };
+
+  const uploadCropped = async (cropped) => {
     setUploading(true);
     try {
-      const data = await authApi.uploadProfilePic(user.id, file);
+      const data = await authApi.uploadProfilePic(user.id, cropped);
       if (data?.profilePic) {
         updateProfilePic(data.profilePic);
+        setPending(null);
         toast.success("Profile photo updated");
       } else {
         toast.error("Upload failed", "The server didn't return an image URL.");
@@ -143,6 +152,14 @@ export default function ProfileRow({ onOpenSettings }) {
           </MenuItem>
         </Menu>
       </div>
+
+      <ImageCropModal
+        open={Boolean(pending)}
+        file={pending}
+        busy={uploading}
+        onClose={() => setPending(null)}
+        onConfirm={uploadCropped}
+      />
     </div>
   );
 }

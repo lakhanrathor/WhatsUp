@@ -1,7 +1,7 @@
 import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
-import { formatClock, senderColor } from "../../lib/format";
+import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { isRestricted, restrictionLabel } from "../../lib/chat";
 
 const LONG_PRESS_MS = 480;
@@ -56,6 +56,10 @@ export default function MessageRow({
   onOpenThread,
   onRetry,
   onDiscard,
+  onReply,
+  onForward,
+  onJumpToQuoted,
+  highlighted,
 }) {
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
@@ -87,6 +91,7 @@ export default function MessageRow({
         selected ? "msg-row--selected" : "",
         message.pending ? "msg-row--pending" : "",
         message.failed ? "msg-row--failed" : "",
+        highlighted ? "msg-row--highlight" : "",
       ]
         .filter(Boolean)
         .join(" ")}
@@ -130,6 +135,38 @@ export default function MessageRow({
         )}
 
         <div className={`bubble ${restricted ? "bubble--restricted" : ""}`}>
+          {message.forwarded && (
+            <span className="bubble__forwarded">
+              <Icon name="forward" size={11} />
+              Forwarded
+            </span>
+          )}
+
+          {message.replyTo && (
+            <button
+              type="button"
+              className="bubble__quote"
+              onClick={(event) => {
+                event.stopPropagation();
+                onJumpToQuoted?.(id(message.replyTo));
+              }}
+              title="Go to the quoted message"
+            >
+              <span className="bubble__quote-author">
+                {sameId(message.replyTo.senderId, userId)
+                  ? "You"
+                  : message.replyTo.senderId?.username || "Unknown"}
+              </span>
+              <span className="bubble__quote-text">
+                {message.replyTo.decryptError || !message.replyTo.text ? (
+                  <em>Message unavailable</em>
+                ) : (
+                  message.replyTo.text
+                )}
+              </span>
+            </button>
+          )}
+
           {restricted && (
             <span className="bubble__lock-tag">
               <Icon name={message.visibilityType === "only" ? "lock" : "eyeOff"} size={11} />
@@ -194,6 +231,34 @@ export default function MessageRow({
       </div>
 
       <div className="msg-row__tools">
+        {!message.pending && !message.failed && (
+          <>
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              onClick={(event) => {
+                event.stopPropagation();
+                onReply?.();
+              }}
+              aria-label="Reply to this message"
+              title="Reply"
+            >
+              <Icon name="reply" size={15} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              onClick={(event) => {
+                event.stopPropagation();
+                onForward?.();
+              }}
+              aria-label="Forward this message"
+              title="Forward"
+            >
+              <Icon name="forward" size={15} />
+            </button>
+          </>
+        )}
         <button
           type="button"
           className={`msg-row__select ${selected ? "msg-row__select--on" : ""}`}

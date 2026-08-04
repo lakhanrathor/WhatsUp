@@ -42,6 +42,8 @@ export default function MessageList({
   onLoadOlder,
   onRetry,
   onDiscard,
+  onReply,
+  onForward,
 }) {
   const scrollRef = useRef(null);
   const bottomRef = useRef(null);
@@ -58,6 +60,8 @@ export default function MessageList({
   /** Scroll events during a programmatic jump aren't the reader's intent. */
   const suppressUntilRef = useRef(0);
   const [showJump, setShowJump] = useState(false);
+  /** Briefly outlines a message after jumping to it from a quote. */
+  const [highlighted, setHighlighted] = useState(null);
 
   const selectionMode = selectedMessageIds.length > 0;
 
@@ -73,6 +77,15 @@ export default function MessageList({
     lastTopRef.current = Math.max(0, node.scrollHeight - node.clientHeight);
     suppressUntilRef.current = Date.now() + (behavior === "smooth" ? 700 : 250);
     setShowJump(false);
+  }, []);
+
+  /** Scroll a quoted message into view and flash it, so the jump is obvious. */
+  const jumpToQuoted = useCallback((messageId) => {
+    const node = scrollRef.current?.querySelector(`[data-message-id="${messageId}"]`);
+    if (!node) return;
+    node.scrollIntoView({ block: "center", behavior: "smooth" });
+    setHighlighted(String(messageId));
+    window.setTimeout(() => setHighlighted(null), 1600);
   }, []);
 
   const onScroll = () => {
@@ -182,7 +195,7 @@ export default function MessageList({
           const showSender = isGroupStart && !isMine && chat?.type === "group";
 
           return (
-            <div key={id(message)}>
+            <div key={id(message)} data-message-id={id(message)}>
               {newDay && (
                 <div className="msg-day">
                   <span className="msg-day__label">{dayLabel(message.createdAt)}</span>
@@ -203,6 +216,10 @@ export default function MessageList({
                 onOpenThread={() => onOpenThread(message)}
                 onRetry={() => onRetry?.(id(message))}
                 onDiscard={() => onDiscard?.(id(message))}
+                onReply={() => onReply?.(message)}
+                onForward={() => onForward?.(message)}
+                onJumpToQuoted={jumpToQuoted}
+                highlighted={highlighted === id(message)}
               />
             </div>
           );

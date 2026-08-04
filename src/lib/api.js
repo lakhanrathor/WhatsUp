@@ -111,8 +111,9 @@ export const chatApi = {
   createPrivate: (user1, user2) => api.post("/chat/private-chat", { user1, user2 }),
   createGroup: (name, members, admin) =>
     api.post("/chat/group-chat", { name, members, admin }),
-  deleteMessages: (messageIds, userId) =>
-    api.del("/chat/messages", { messageIds, userId }),
+  /** scope: "me" hides them for this user only, "everyone" removes them for all. */
+  deleteMessages: (messageIds, userId, scope = "me") =>
+    api.del("/chat/messages", { messageIds, userId, scope }),
   hideChats: (chatIds, userId) => api.put("/chat/hide-chats", { chatIds, userId }),
   renameGroup: (chatId, name, adminId) =>
     api.put("/chat/rename-group", { chatId, name, adminId }),

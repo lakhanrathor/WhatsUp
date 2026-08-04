@@ -6,6 +6,7 @@ import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { canEncryptChat } from "../../lib/messageCrypto";
+import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
 import {
@@ -26,6 +27,7 @@ export default function ChatHeader({
   onOpenGroupInfo,
   onOpenScheduledList,
   onOpenEncryptionInfo,
+  onForwardMessages,
 }) {
   const { isOnline } = useSocket();
   const { getKeys } = useAuth();
@@ -33,6 +35,7 @@ export default function ChatHeader({
   const dialog = useDialog();
   const {
     typingNames,
+    messages,
     selectedMessageIds,
     clearMessageSelection,
     deleteSelectedMessages,
@@ -95,15 +98,47 @@ export default function ChatHeader({
     );
   })();
 
+  /**
+   * "Delete for everyone" is only offered when every selected message is your
+   * own — you can remove someone else's message from your own view, but not
+   * from theirs.
+   */
   const confirmDeleteMessages = async () => {
-    const ok = await dialog.confirm({
-      title: `Delete ${selectionCount} ${selectionCount === 1 ? "message" : "messages"}?`,
-      message: "This removes the messages for everyone in this conversation.",
-      confirmLabel: "Delete",
-      tone: "danger",
+    const selected = messages.filter((message) =>
+      selectedMessageIds.includes(id(message))
+    );
+    const noun = `${selectionCount} ${selectionCount === 1 ? "message" : "messages"}`;
+    const allMine =
+      selected.length > 0 && selected.every((message) => sameId(message.senderId, userId));
+
+    if (!allMine) {
+      const someoneElses = selected.some((message) => !sameId(message.senderId, userId));
+      const ok = await dialog.confirm({
+        title: `Delete ${noun} for you?`,
+        message: someoneElses
+          ? "Messages you didn't send can only be removed from your own view — the other people will still see them."
+          : "These will be removed from your view only.",
+        confirmLabel: "Delete for me",
+        tone: "danger",
+        icon: "trash",
+      });
+      if (ok) deleteSelectedMessages("me");
+      return;
+    }
+
+    const choice = await dialog.choose({
+      title: `Delete ${noun}?`,
+      message:
+        "Delete for everyone removes it from this conversation for all members. Delete for me only hides it from your view.",
       icon: "trash",
+      tone: "danger",
+      actions: [
+        { id: "everyone", label: "Delete for everyone", tone: "danger" },
+        { id: "me", label: "Delete for me", tone: "secondary" },
+      ],
     });
-    if (ok) deleteSelectedMessages();
+
+    if (choice) deleteSelectedMessages(choice);
   };
 
   const removeThisChat = async () => {
@@ -137,6 +172,14 @@ export default function ChatHeader({
           <span className="panel-head__sub">Tap more messages to add them</span>
         </div>
         <div className="panel-head__actions">
+          <button
+            type="button"
+            className="btn btn--sm btn--secondary"
+            onClick={() => onForwardMessages?.(selectedMessageIds)}
+          >
+            <Icon name="forward" size={14} />
+            Forward
+          </button>
           <button
             type="button"
             className="btn btn--sm btn--danger-soft"

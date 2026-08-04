@@ -58,6 +58,8 @@ export function ChatProvider({ children }) {
   const [sending, setSending] = useState(false);
   /** Composer draft lives here so "edit scheduled message" can prefill it. */
   const [composerText, setComposerText] = useState("");
+  /** The message the composer is currently replying to, if any. */
+  const [replyTarget, setReplyTarget] = useState(null);
 
   const [typingNames, setTypingNames] = useState([]);
   const [selectedMessageIds, setSelectedMessageIds] = useState([]);
@@ -99,10 +101,17 @@ export function ChatProvider({ children }) {
   }, [chats]);
 
   /** Keep the transcript in chronological order after any local insertion. */
-  const insertMessage = useCallback((message) => {
+  const insertMessage = useCallback((message, { replyToId } = {}) => {
     setMessages((current) => {
       if (current.some((item) => sameId(item, message))) return current;
-      const next = [...current, message];
+
+      /* A realtime payload carries only the quoted message's id — resolve it
+         against what's already on screen, which is where it almost always is. */
+      const quoted = replyToId
+        ? current.find((item) => sameId(item, replyToId)) || null
+        : message.replyTo || null;
+
+      const next = [...current, { ...message, replyTo: quoted }];
       next.sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
       return next;
     });
@@ -291,6 +300,7 @@ export function ChatProvider({ children }) {
       setVisibility(null);
       setScheduleDraft(null);
       setComposerText("");
+      setReplyTarget(null);
       setTypingNames([]);
       setThread(null);
 
@@ -325,6 +335,7 @@ export function ChatProvider({ children }) {
     setVisibility(null);
     setScheduleDraft(null);
     setComposerText("");
+    setReplyTarget(null);
     setThread(null);
     setScheduledMessages([]);
   }, []);
@@ -352,6 +363,7 @@ export function ChatProvider({ children }) {
       setVisibility(null);
       setScheduleDraft(null);
       setComposerText("");
+      setReplyTarget(null);
       setScheduledMessages([]);
       setThread(null);
       setDraftPartner(partner);
@@ -450,6 +462,7 @@ export function ChatProvider({ children }) {
         pendingSeqRef.current += 1;
         const tempId = `pending:${pendingSeqRef.current}`;
         const stagedVisibility = visibility;
+        const stagedReply = replyTarget;
 
         insertMessage({
           _id: tempId,
@@ -463,6 +476,7 @@ export function ChatProvider({ children }) {
           status: "sending",
           pending: true,
           decrypted: true,
+          replyTo: stagedReply || null,
           createdAt: new Date().toISOString(),
           ...visibilityPayload,
         });
@@ -470,6 +484,7 @@ export function ChatProvider({ children }) {
         // Free the composer immediately — the draft is already on screen.
         setVisibility(null);
         setComposerText("");
+        setReplyTarget(null);
 
         /**
          * Encrypt whenever every participant has a key — direct chats and
@@ -477,14 +492,18 @@ export function ChatProvider({ children }) {
          * chosen audience, so the restriction becomes cryptographic. Anything
          * that can't be encrypted still sends as plaintext.
          */
-        let payload = { chatId, senderId: userId, text, ...visibilityPayload };
+        const extras = {
+          ...visibilityPayload,
+          replyTo: stagedReply ? id(stagedReply) : null,
+        };
+        let payload = { chatId, senderId: userId, text, ...extras };
 
         if (canEncryptChat(targetChat, userId, getKeys())) {
           try {
             payload = {
               chatId,
               senderId: userId,
-              ...visibilityPayload,
+              ...extras,
               ...(await sealForChat(text, targetChat, userId, stagedVisibility)),
             };
           } catch (error) {
@@ -549,6 +568,7 @@ export function ChatProvider({ children }) {
       visibility,
       scheduleDraft,
       draftPartner,
+      replyTarget,
       socket,
       toast,
       loadChats,
@@ -559,6 +579,89 @@ export function ChatProvider({ children }) {
       insertMessage,
       patchChatRow,
     ]
+  );
+
+  /**
+   * Send copies of messages into other conversations.
+   *
+   * Forwarding can't move ciphertext: each destination has a different audience,
+   * so every copy is re-sealed for that chat's members using the plaintext this
+   * client already holds.
+   */
+  const forwardMessages = useCallback(
+    async (messageIds, targetChatIds) => {
+      if (!messageIds?.length || !targetChatIds?.length) return false;
+
+      const picked = messages
+        .filter((message) => messageIds.includes(id(message)))
+        .filter((message) => message.text && !message.decryptError);
+
+      if (!picked.length) {
+        toast.error("Nothing to forward", "These messages can't be read on this device.");
+        return false;
+      }
+
+      let sent = 0;
+      let failed = 0;
+
+      for (const targetId of targetChatIds) {
+        const target = chatsRef.current.find((chat) => sameId(chat, targetId));
+        if (!target) {
+          failed += 1;
+          continue;
+        }
+
+        for (const message of picked) {
+          let payload = {
+            chatId: id(target),
+            senderId: userId,
+            text: message.text,
+            forwarded: true,
+          };
+
+          if (canEncryptChat(target, userId, getKeys())) {
+            try {
+              payload = {
+                chatId: id(target),
+                senderId: userId,
+                forwarded: true,
+                ...(await sealForChat(message.text, target, userId, null)),
+              };
+            } catch (error) {
+              console.warn("Forwarding without encryption:", error.message);
+            }
+          }
+
+          try {
+            // eslint-disable-next-line no-await-in-loop
+            const saved = await chatApi.sendMessage(payload);
+            sent += 1;
+            if (sameId(target, activeChatIdRef.current)) {
+              insertMessage({ ...saved, text: message.text, decrypted: true });
+            }
+          } catch (error) {
+            failed += 1;
+            console.warn("Forward failed:", error.message);
+          }
+        }
+      }
+
+      setSelectedMessageIds([]);
+      await loadChats();
+
+      if (sent) {
+        const chats$ = targetChatIds.length;
+        toast.success(
+          `Forwarded to ${chats$} ${chats$ === 1 ? "chat" : "chats"}`,
+          failed ? `${failed} copy${failed === 1 ? "" : "ies"} couldn't be sent.` : undefined
+        );
+      } else {
+        toast.error("Couldn't forward", "None of the copies could be sent.");
+      }
+
+      return sent > 0;
+    },
+    [messages, userId, getKeys, toast, loadChats, insertMessage]
   );
 
   /** Re-send a message whose delivery failed, reusing its original audience. */
@@ -616,22 +719,40 @@ export function ChatProvider({ children }) {
 
   const clearMessageSelection = useCallback(() => setSelectedMessageIds([]), []);
 
-  const deleteSelectedMessages = useCallback(async () => {
-    if (!selectedMessageIds.length) return;
-    const count = selectedMessageIds.length;
-    try {
-      await chatApi.deleteMessages(selectedMessageIds, userId);
-      selectedMessageIds.forEach(forgetMessage);
-      setMessages((current) =>
-        current.filter((message) => !selectedMessageIds.includes(id(message)))
-      );
-      setSelectedMessageIds([]);
-      toast.success(`Deleted ${count} message${count === 1 ? "" : "s"}`);
-      loadChats();
-    } catch (error) {
-      toast.error("Couldn't delete messages", error.message);
-    }
-  }, [selectedMessageIds, userId, toast, loadChats]);
+  /**
+   * @param {"me"|"everyone"} scope "me" hides them from this user only;
+   * "everyone" removes them from the conversation for all members and is only
+   * permitted on your own messages (the server enforces that too).
+   */
+  const deleteSelectedMessages = useCallback(
+    async (scope = "me") => {
+      if (!selectedMessageIds.length) return;
+      const count = selectedMessageIds.length;
+      const ids = [...selectedMessageIds];
+
+      try {
+        await chatApi.deleteMessages(ids, userId, scope);
+        ids.forEach(forgetMessage);
+        setMessages((current) =>
+          current.filter((message) => !ids.includes(id(message)))
+        );
+        setSelectedMessageIds([]);
+
+        const noun = `${count} message${count === 1 ? "" : "s"}`;
+        toast.success(
+          scope === "everyone"
+            ? `Deleted ${noun} for everyone`
+            : `Removed ${noun} for you`
+        );
+
+        // The chat's preview may have been the deleted message.
+        loadChats();
+      } catch (error) {
+        toast.error("Couldn't delete messages", error.message);
+      }
+    },
+    [selectedMessageIds, userId, toast, loadChats]
+  );
 
   /* ========================= chat selection ============================= */
 
@@ -830,10 +951,11 @@ export function ChatProvider({ children }) {
         decryptError: data.encrypted && !plaintext ? "failed" : undefined,
         visibilityType: data.visibilityType || "all",
         visibleTo: data.visibleTo || [],
+        forwarded: Boolean(data.forwarded),
         createdAt: data.createdAt || new Date().toISOString(),
       };
 
-      if (isActive) insertMessage(message);
+      if (isActive) insertMessage(message, { replyToId: data.replyToId });
 
       if (!isMine && (!isActive || document.hidden)) {
         const senderName = data.sender || "New message";
@@ -1018,6 +1140,8 @@ export function ChatProvider({ children }) {
       sending,
       composerText,
       setComposerText,
+      replyTarget,
+      setReplyTarget,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
@@ -1037,6 +1161,7 @@ export function ChatProvider({ children }) {
       closeChat,
       startDraftChat,
       sendMessage,
+      forwardMessages,
 
       /* composer modifiers */
       setVisibility,
@@ -1076,6 +1201,7 @@ export function ChatProvider({ children }) {
       loadingOlder,
       sending,
       composerText,
+      replyTarget,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
@@ -1093,6 +1219,7 @@ export function ChatProvider({ children }) {
       closeChat,
       startDraftChat,
       sendMessage,
+      forwardMessages,
       refreshScheduled,
       notifyTyping,
       notifyStopTyping,

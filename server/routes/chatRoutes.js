@@ -4,7 +4,12 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
-const { broadcastMessage, notifyChatChanged, idOf } = require("../lib/realtime");
+const {
+  broadcastMessage,
+  notifyChatChanged,
+  emitToUsers,
+  idOf,
+} = require("../lib/realtime");
 const {
   applyEncryptedPayload,
   forRecipient,
@@ -89,6 +94,26 @@ async function purgeThreads({ chatIds, messageIds }) {
   const ids = stranded.map((thread) => thread._id);
   await ThreadMessage.deleteMany({ threadId: { $in: ids } });
   await Thread.deleteMany({ _id: { $in: ids } });
+}
+
+/** Populate a quoted message alongside its sender, for reply previews. */
+const REPLY_POPULATE = {
+  path: "replyTo",
+  populate: { path: "senderId", select: "username profilePic" },
+};
+
+/**
+ * Project a message for one reader, including any message it quotes. The quote
+ * gets the same treatment as the message itself: this reader's envelope and
+ * nothing else, so quoting can't be used to leak a restricted message to
+ * somebody who was never in its audience.
+ */
+function projectMessage(doc, userId) {
+  const plain = forRecipient(doc, userId);
+  if (plain.replyTo && typeof plain.replyTo === "object") {
+    plain.replyTo = forRecipient(plain.replyTo, userId);
+  }
+  return plain;
 }
 
 function removalCutoff(chat, userId) {
@@ -176,6 +201,8 @@ router.post("/send-message", async (req, res) => {
       ephemeralPublicKey,
       envelopes,
       cryptoVersion,
+      replyTo,
+      forwarded,
     } = req.body;
 
     if (!chatId || !senderId) {
@@ -241,12 +268,25 @@ router.post("/send-message", async (req, res) => {
       }
     }
 
+    /* A reply may only quote a message from the same conversation. */
+    let quoted = null;
+    if (replyTo) {
+      quoted = await Message.findById(replyTo).select("chatId");
+      if (!quoted || String(quoted.chatId) !== String(chatId)) {
+        return res
+          .status(400)
+          .json({ message: "You can only reply to a message in this conversation." });
+      }
+    }
+
     const message = new Message({
       chatId,
       senderId,
       visibilityType: visibilityType || "all",
       visibleTo: visibleTo || [],
       status: "sent",
+      replyTo: quoted ? quoted._id : null,
+      forwarded: Boolean(forwarded),
     });
 
     if (encrypted) {
@@ -277,14 +317,16 @@ router.post("/send-message", async (req, res) => {
     chat.hiddenFor = [];
     await chat.save();
 
-    const created = await Message.findById(message._id).populate("senderId", MEMBER_FIELDS);
+    const created = await Message.findById(message._id)
+      .populate("senderId", MEMBER_FIELDS)
+      .populate(REPLY_POPULATE);
 
     /* `chat` already holds the member ids the fan-out needs, so there is no
        second populated read here — only the sender is populated, above. */
     broadcastMessage(req.app.get("io"), chat, created, created.senderId);
 
     // The sender gets their own envelope back so their copy renders immediately.
-    return res.status(201).json(forRecipient(created, senderId));
+    return res.status(201).json(projectMessage(created, senderId));
   } catch (error) {
     return fail(res, error);
   }
@@ -340,6 +382,7 @@ router.get("/messages/:chatId", async (req, res) => {
     const window = pageSize * 2 + 10;
     const raw = await Message.find(query)
       .populate("senderId", MEMBER_FIELDS)
+      .populate(REPLY_POPULATE)
       .sort({ createdAt: -1 })
       .limit(window);
 
@@ -350,7 +393,7 @@ router.get("/messages/:chatId", async (req, res) => {
     const oldest = page.length ? page[page.length - 1] : null;
 
     return res.json({
-      messages: page.reverse().map((message) => forRecipient(message, userId)),
+      messages: page.reverse().map((message) => projectMessage(message, userId)),
       hasMore: raw.length >= window || visible.length > pageSize,
       cursor: oldest ? oldest.createdAt : null,
     });
@@ -490,30 +533,84 @@ router.post("/group-chat", async (req, res) => {
 
 /* --------------------------- delete messages --------------------------- */
 
+/**
+ * Two very different operations, as in every messenger:
+ *
+ *   scope "me"       — hide the messages from this user only. Everyone else
+ *                      keeps their copy. Works on anyone's messages.
+ *   scope "everyone"  — remove them from the conversation for all members.
+ *                      Only the sender may do this, enforced here and not just
+ *                      in the UI.
+ */
 router.delete("/messages", async (req, res) => {
   try {
-    const { messageIds } = req.body;
+    const { messageIds, userId, scope = "me" } = req.body;
+
     if (!messageIds?.length) {
       return res.status(400).json({ message: "messageIds are required." });
     }
-
-    const first = await Message.findById(messageIds[0]).select("chatId");
-    await Message.deleteMany({ _id: { $in: messageIds } });
-    // A restricted message may have a private thread attached to it.
-    await purgeThreads({ messageIds });
-
-    if (first?.chatId) {
-      const chat = await Chat.findById(first.chatId);
-      if (chat) {
-        // The last message may have just been deleted — recompute it.
-        const newest = await Message.findOne({ chatId: chat._id }).sort({ createdAt: -1 });
-        chat.lastMessage = newest ? newest._id : null;
-        await chat.save();
-        notifyChatChanged(req.app.get("io"), chat);
-      }
+    if (!userId) {
+      return res.status(400).json({ message: "userId is required." });
+    }
+    if (!["me", "everyone"].includes(scope)) {
+      return res.status(400).json({ message: "scope must be 'me' or 'everyone'." });
     }
 
-    return res.json({ success: true });
+    const targets = await Message.find({ _id: { $in: messageIds } }).select(
+      "senderId chatId"
+    );
+    if (!targets.length) return res.json({ success: true, scope, removed: 0 });
+
+    const io = req.app.get("io");
+    const chatIds = Array.from(new Set(targets.map((message) => String(message.chatId))));
+
+    if (scope === "everyone") {
+      const foreign = targets.filter(
+        (message) => idOf(message.senderId) !== String(userId)
+      );
+      if (foreign.length) {
+        return res.status(403).json({
+          message: "You can only delete your own messages for everyone.",
+        });
+      }
+
+      await Message.deleteMany({ _id: { $in: messageIds } });
+      // A restricted message may have a private thread attached to it.
+      await purgeThreads({ messageIds });
+
+      for (const chatId of chatIds) {
+        // eslint-disable-next-line no-await-in-loop
+        const chat = await Chat.findById(chatId);
+        if (!chat) continue;
+
+        const pointerAlive =
+          chat.lastMessage &&
+          // eslint-disable-next-line no-await-in-loop
+          (await Message.countDocuments({ _id: chat.lastMessage }, { limit: 1 }));
+
+        if (!pointerAlive) {
+          // eslint-disable-next-line no-await-in-loop
+          const newest = await Message.findOne({ chatId }).sort({ createdAt: -1 });
+          chat.lastMessage = newest ? newest._id : null;
+          // eslint-disable-next-line no-await-in-loop
+          await chat.save();
+        }
+
+        notifyChatChanged(io, chat);
+      }
+    } else {
+      /* Hidden for this user alone. The read paths already skip anything listing
+         the caller in `hiddenFor`, so no other member is affected. */
+      await Message.updateMany(
+        { _id: { $in: messageIds } },
+        { $addToSet: { hiddenFor: userId } }
+      );
+
+      // Only the requester's own view changed.
+      emitToUsers(io, [userId], "chat:refresh", { chatId: chatIds[0] });
+    }
+
+    return res.json({ success: true, scope, removed: targets.length });
   } catch (error) {
     return fail(res, error);
   }

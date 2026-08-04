@@ -209,6 +209,20 @@ export function canEncryptThread(participants, keys) {
  * from before Phase 2 keeps rendering exactly as it did.
  */
 export async function openMessage(message, privateKey) {
+  if (!message) return message;
+
+  /* Resolve a quoted message first — one level only, since a quote never
+     carries its own quote. A reader with no key for the original gets the
+     placeholder rather than anything leaking through the quote. */
+  if (message.replyTo && typeof message.replyTo === "object") {
+    const quoted = await openMessageBody(message.replyTo, privateKey);
+    return openMessageBody({ ...message, replyTo: quoted }, privateKey);
+  }
+
+  return openMessageBody(message, privateKey);
+}
+
+async function openMessageBody(message, privateKey) {
   if (!message?.encrypted) return message;
 
   const messageId = id(message);

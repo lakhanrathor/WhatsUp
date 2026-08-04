@@ -80,6 +80,11 @@ function broadcastMessage(io, chat, message, sender) {
     visibleTo: (message.visibleTo || []).map(idOf),
     encrypted: Boolean(message.encrypted),
     status: message.status || "sent",
+    /* Just the id: the recipient almost always has the quoted message loaded
+       already, and resolving it locally avoids shipping a second envelope. The
+       full quote arrives with the next page fetch either way. */
+    replyToId: message.replyTo ? idOf(message.replyTo) : null,
+    forwarded: Boolean(message.forwarded),
     createdAt: message.createdAt,
   };
 
