@@ -1,5 +1,7 @@
 import { useState } from "react";
 import Modal from "../ui/Modal";
+import ChatBackgroundPicker from "./ChatBackgroundPicker";
+import ChatThemePicker from "./ChatThemePicker";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import { useAuth } from "../../context/AuthContext";
@@ -153,6 +155,28 @@ export default function SettingsModal({ open, onClose }) {
               Dark
             </button>
           </div>
+        </div>
+
+        <div className="setting-row setting-row--stack">
+          <div className="setting-row__body">
+            <div className="setting-row__title">Chat theme</div>
+            <div className="setting-row__hint">
+              Sets the accent for message bubbles, buttons and highlights. Works
+              with either light or dark.
+            </div>
+          </div>
+          <ChatThemePicker />
+        </div>
+
+        <div className="setting-row setting-row--stack">
+          <div className="setting-row__body">
+            <div className="setting-row__title">Chat background</div>
+            <div className="setting-row__hint">
+              The backdrop behind your messages. Aurora and Mesh follow whichever
+              accent you picked above.
+            </div>
+          </div>
+          <ChatBackgroundPicker />
         </div>
 
         <div className="setting-row">

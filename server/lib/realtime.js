@@ -13,6 +13,29 @@ function idOf(value) {
   return String(value._id || value);
 }
 
+/**
+ * Who is currently in this conversation.
+ *
+ * `activeMembers` is empty on everything created before that field was
+ * maintained, and an empty array is truthy — so `chat.activeMembers ||
+ * chat.members` reads as "nobody is in here". That made legacy groups reject
+ * their own members ("you are no longer a participant") and reported direct
+ * chats as having no second person.
+ */
+function activeMembersOf(chat) {
+  const members = chat?.members || [];
+
+  // A 1:1 chat has no way to remove anyone, so its members are always current.
+  if (chat?.type === "private") return members;
+
+  if (chat?.activeMembers?.length) return chat.activeMembers;
+
+  /* Legacy group: rebuild from members minus anyone on record as removed, rather
+     than trusting `members` wholesale — that would re-admit removed people. */
+  const removed = new Set((chat?.removedMembers || []).map((entry) => idOf(entry?.user)));
+  return members.filter((member) => !removed.has(idOf(member)));
+}
+
 function emitToUsers(io, userIds, event, payload) {
   if (!io) return;
   const seen = new Set();
@@ -30,8 +53,7 @@ function emitToUsers(io, userIds, event, payload) {
  * The sender always sees their own message.
  */
 function audienceFor(chat, message) {
-  const members = (chat.activeMembers?.length ? chat.activeMembers : chat.members) || [];
-  const memberIds = members.map(idOf);
+  const memberIds = activeMembersOf(chat).map(idOf);
   const senderId = idOf(message.senderId);
   const listed = (message.visibleTo || []).map(idOf);
 
@@ -86,6 +108,15 @@ function broadcastMessage(io, chat, message, sender) {
     replyToId: message.replyTo ? idOf(message.replyTo) : null,
     forwarded: Boolean(message.forwarded),
     createdAt: message.createdAt,
+    /* Where the bytes live and how to unseal them. Safe to fan out to the whole
+       audience: for an encrypted message the URL holds ciphertext, and the IV
+       alone opens nothing without the content key from the envelope below. */
+    attachmentUrl: message.attachmentUrl || null,
+    attachmentIv: message.attachmentIv || null,
+    attachmentMimeType: message.attachmentMimeType || null,
+    attachmentFileName: message.attachmentFileName || null,
+    attachmentSize: message.attachmentSize ?? null,
+    attachmentKind: message.attachmentKind || null,
   };
 
   if (message.encrypted) {
@@ -132,6 +163,7 @@ module.exports = {
   userRoom,
   idOf,
   emitToUsers,
+  activeMembersOf,
   audienceFor,
   broadcastMessage,
   notifyChatChanged,

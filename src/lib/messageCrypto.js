@@ -7,7 +7,12 @@
  * hasn't signed in since keys were introduced and so has no public key yet.
  */
 
-import { decryptMessage, encryptMessage, isCryptoAvailable } from "./crypto";
+import {
+  decryptAttachment,
+  decryptMessage,
+  encryptMessage,
+  isCryptoAvailable,
+} from "./crypto";
 import { activeMembersOf } from "./chat";
 import { id, sameId } from "./format";
 
@@ -166,12 +171,76 @@ function wirePayload(sealed) {
 
 /**
  * Seal a message for a chat, honouring selective visibility when present.
- * Returns the wire payload.
+ *
+ * With `attachmentBytes` the file is sealed under the same content key and comes
+ * back separately as `attachmentBytes` for the caller to upload — it is not part
+ * of the JSON wire payload, since the bytes go to blob storage rather than the
+ * database.
+ *
+ * @returns {Promise<{payload: object, attachmentBytes?: Uint8Array, attachmentIv?: string}>}
  */
-export async function sealForChat(text, chat, userId, visibility) {
+export async function sealForChat(text, chat, userId, visibility, attachmentBytes) {
   const recipients = audienceRecipients(chat, userId, visibility);
   if (!recipients.length) throw new Error("No recipients hold a key for this message.");
-  return wirePayload(await encryptMessage(text, recipients));
+
+  const sealed = await encryptMessage(text, recipients, attachmentBytes);
+
+  return {
+    payload: wirePayload(sealed),
+    attachmentBytes: sealed.attachmentBytes,
+    attachmentIv: sealed.attachmentIv,
+  };
+}
+
+/**
+ * Seal bytes for the current user alone — the shape a saved sticker is stored in.
+ *
+ * A sticker kept in the collection is encrypted to its owner and nobody else, so
+ * one saved out of a private conversation keeps the protection it arrived with.
+ * Sending it later re-seals it for that chat's audience; the stored copy's key is
+ * never handed over.
+ *
+ * @returns {Promise<{bytes: Uint8Array, attachmentIv: string, ephemeralPublicKey: string, envelope: {wrapped, iv}, cryptoVersion: number}>}
+ */
+export async function sealForSelf(bytes, userId, publicKey) {
+  if (!publicKey) throw new Error("Your encryption key isn't available on this device.");
+
+  const sealed = await encryptMessage("", [{ userId: String(userId), publicKey }], bytes);
+  const mine = sealed.envelopes[0];
+
+  return {
+    bytes: sealed.attachmentBytes,
+    attachmentIv: sealed.attachmentIv,
+    ephemeralPublicKey: sealed.ephemeralPublicKey,
+    envelope: { wrapped: mine.wrapped, iv: mine.iv },
+    cryptoVersion: sealed.cryptoVersion,
+  };
+}
+
+/**
+ * Open an attachment's bytes.
+ *
+ * Unencrypted attachments are stored in the clear, so the download is the file;
+ * encrypted ones are unsealed with the same envelope that opens the message text.
+ *
+ * @param {object} message the message as held in state (carries `envelope`)
+ * @param {ArrayBuffer} sealedBytes what came back from storage
+ * @param {CryptoKey} privateKey
+ * @returns {Promise<ArrayBuffer>}
+ */
+export async function openAttachmentBytes(message, sealedBytes, privateKey) {
+  if (!message?.encrypted || !message.attachmentIv) return sealedBytes;
+  if (!privateKey) throw new Error("Your encryption key isn't unlocked on this device.");
+
+  return decryptAttachment(
+    {
+      ephemeralPublicKey: message.ephemeralPublicKey,
+      envelope: message.envelope,
+      attachmentIv: message.attachmentIv,
+    },
+    sealedBytes,
+    privateKey
+  );
 }
 
 /**
@@ -283,14 +352,21 @@ export async function openChatPreviews(chats, privateKey) {
   );
 }
 
-/** Decrypt the text carried by a realtime `receive-message` event. */
+/**
+ * Decrypt the text carried by a realtime `receive-message` event.
+ *
+ * Returns `null` — never `""` — when the message can't be opened. An attachment
+ * sent without a caption decrypts to a genuinely empty string, so a falsy result
+ * cannot be used to mean "failed": that conflation showed captionless files as
+ * "can't be decrypted".
+ */
 export async function openSocketMessage(payload, privateKey) {
   if (!payload?.encrypted) return payload.text || "";
 
   const cached = plaintextCache.get(String(payload.messageId));
   if (cached !== undefined) return cached;
 
-  if (!privateKey || !payload.envelope?.wrapped) return "";
+  if (!privateKey || !payload.envelope?.wrapped) return null;
 
   try {
     const plaintext = await decryptMessage(
@@ -305,6 +381,6 @@ export async function openSocketMessage(payload, privateKey) {
     remember(payload.messageId, plaintext);
     return plaintext;
   } catch {
-    return "";
+    return null;
   }
 }

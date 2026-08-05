@@ -1,6 +1,10 @@
 import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
+import MessageAttachment from "./MessageAttachment";
+import { hasAttachment } from "../../lib/attachments";
+import { isEmojiOnly } from "../../lib/emoji";
+import { useStickers } from "../../context/StickerContext";
 import { hasPhoto, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { isRestricted, restrictionLabel } from "../../lib/chat";
@@ -65,10 +69,32 @@ export default function MessageRow({
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
   const { openPhoto } = usePhotoViewer();
+  const { addFromMessage, saving: savingSticker } = useStickers();
 
   const sender = message.senderId?.username || "Unknown";
   const restricted = isRestricted(message);
   const senderPhoto = message.senderId?.profilePic;
+
+  /**
+   * A message that is nothing but a few emoji is drawn large and frameless —
+   * that is what makes a sticker read as a sticker, and a hand-typed "🎉" gets
+   * the same treatment without needing its own message type. A caption, a quote
+   * or an attachment means it's an ordinary message again.
+   */
+  const asSticker =
+    (!hasAttachment(message) &&
+      !message.replyTo &&
+      !message.decryptError &&
+      isEmojiOnly(message.text)) ||
+    /* A real sticker image is frameless too. */
+    (message.attachmentKind === "sticker" && !message.text && !message.replyTo);
+
+  /** Pictures and stickers can be kept for reuse; other files can't. */
+  const collectable =
+    !message.decryptError &&
+    !message.pending &&
+    !message.failed &&
+    (message.attachmentKind === "image" || message.attachmentKind === "sticker");
 
   const startLongPress = () => {
     longPressedRef.current = false;
@@ -161,7 +187,19 @@ export default function MessageRow({
           </span>
         )}
 
-        <div className={`bubble ${restricted ? "bubble--restricted" : ""}`}>
+        <div
+          className={[
+            "bubble",
+            restricted ? "bubble--restricted" : "",
+            hasAttachment(message) &&
+            (message.attachmentKind === "image" || message.attachmentKind === "video")
+              ? "bubble--media"
+              : "",
+            asSticker ? "bubble--sticker" : "",
+          ]
+            .filter(Boolean)
+            .join(" ")}
+        >
           {message.forwarded && (
             <span className="bubble__forwarded">
               <Icon name="forward" size={11} />
@@ -209,7 +247,15 @@ export default function MessageRow({
                 : "This message can't be decrypted on this device"}
             </span>
           ) : (
-            <span className="bubble__text">{message.text}</span>
+            <>
+              {hasAttachment(message) && <MessageAttachment message={message} />}
+              {/* A picture sent without a caption has no text to render. */}
+              {message.text ? (
+                <span className={`bubble__text ${asSticker ? "bubble__text--sticker" : ""}`}>
+                  {message.text}
+                </span>
+              ) : null}
+            </>
           )}
 
           <span className="bubble__meta">
@@ -235,15 +281,17 @@ export default function MessageRow({
         {message.failed && (
           <div className="msg-row__failed">
             <span>Not sent.</span>
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                onRetry?.();
-              }}
-            >
-              Try again
-            </button>
+            {message.retry && (
+              <button
+                type="button"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onRetry?.();
+                }}
+              >
+                Try again
+              </button>
+            )}
             <button
               type="button"
               onClick={(event) => {
@@ -284,6 +332,21 @@ export default function MessageRow({
             >
               <Icon name="forward" size={15} />
             </button>
+            {collectable && (
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  addFromMessage(message);
+                }}
+                disabled={savingSticker}
+                aria-label="Save as a sticker"
+                title="Save sticker"
+              >
+                <Icon name="sticker" size={15} />
+              </button>
+            )}
           </>
         )}
         <button

@@ -4,6 +4,7 @@ import { ChatProvider } from "./context/ChatContext";
 import { DialogProvider } from "./context/DialogContext";
 import { PhotoViewerProvider } from "./context/PhotoViewerContext";
 import { SocketProvider } from "./context/SocketContext";
+import { StickerProvider } from "./context/StickerContext";
 import { ThemeProvider } from "./context/ThemeContext";
 import { ToastProvider } from "./context/ToastContext";
 import ChatApp from "./pages/ChatApp";
@@ -54,9 +55,11 @@ export default function App() {
                     element={
                       <RequireAuth>
                         <SocketProvider>
-                          <ChatProvider>
-                            <ChatApp />
-                          </ChatProvider>
+                          <StickerProvider>
+                            <ChatProvider>
+                              <ChatApp />
+                            </ChatProvider>
+                          </StickerProvider>
                         </SocketProvider>
                       </RequireAuth>
                     }

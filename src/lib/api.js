@@ -99,6 +99,14 @@ export const authApi = {
   },
 };
 
+/* =====================  Personal sticker collection  ==================== */
+
+export const stickerApi = {
+  mine: (opts) => api.get("/stickers", opts),
+  add: (payload) => api.post("/stickers", payload),
+  remove: (id) => api.del(`/stickers/${id}`),
+};
+
 /* ==========================  Chats  ===================================== */
 
 export const chatApi = {
@@ -114,6 +122,19 @@ export const chatApi = {
     return api.get(`/chat/messages/${chatId}?${params.toString()}`, opts);
   },
   sendMessage: (payload) => api.post("/chat/send-message", payload),
+  /**
+   * Store an attachment's bytes and get back its URL.
+   *
+   * `encrypted` tells the server the bytes are already-sealed ciphertext, which
+   * must be stored verbatim rather than run through Cloudinary's media pipeline.
+   */
+  uploadAttachment: ({ blob, fileName, mimeType, encrypted }) => {
+    const form = new FormData();
+    form.append("file", blob, fileName);
+    form.append("mimeType", mimeType || "application/octet-stream");
+    form.append("encrypted", encrypted ? "true" : "false");
+    return api.upload("/chat/upload-attachment", form);
+  },
   markRead: (chatId, userId) => api.put(`/chat/read/${chatId}/${userId}`),
   createPrivate: (user1, user2) => api.post("/chat/private-chat", { user1, user2 }),
   createGroup: (name, members, admin) =>

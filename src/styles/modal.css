@@ -920,3 +920,130 @@ button.user-row:active {
     animation: none;
   }
 }
+
+/* ==========================================================================
+   Chat theme gallery
+   ========================================================================== */
+
+/* A row whose control needs the full width rather than sitting alongside. */
+.setting-row--stack {
+  display: block;
+}
+
+.setting-row--stack .setting-row__body {
+  margin-bottom: var(--sp-3);
+}
+
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--sp-2);
+}
+
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  padding: 0;
+  text-align: center;
+}
+
+.theme-card__preview {
+  position: relative;
+  display: block;
+  height: 52px;
+  padding: 8px 7px;
+  border-radius: var(--r-md);
+  /* The mode's own canvas, so a theme is previewed in the mode you're in. */
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  overflow: hidden;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    transform var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.theme-card:hover .theme-card__preview {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+}
+
+.theme-card__bubble {
+  position: absolute;
+  height: 12px;
+  border-radius: var(--r-full);
+}
+
+.theme-card__bubble--in {
+  top: 10px;
+  left: 8px;
+  width: 54%;
+  background: var(--bubble-in);
+  border: 1px solid var(--bubble-in-border);
+}
+
+.theme-card__bubble--out {
+  bottom: 10px;
+  right: 8px;
+  width: 64%;
+  /* The theme's own gradient — this is the actual outgoing-bubble treatment. */
+  background-image: var(--preview-grad);
+}
+
+.theme-card--on .theme-card__preview {
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--brand-500) 34%, transparent);
+}
+
+.theme-card__tick {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: var(--r-full);
+  background: var(--surface);
+  color: var(--brand-500);
+  box-shadow: var(--shadow-sm);
+}
+
+.theme-card__name {
+  font-size: var(--text-2xs);
+  font-weight: 600;
+  color: var(--text-3);
+  transition: color var(--dur-fast) var(--ease);
+}
+
+.theme-card--on .theme-card__name,
+.theme-card:hover .theme-card__name {
+  color: var(--text);
+}
+
+.theme-card:focus-visible .theme-card__preview {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+@media (max-width: 560px) {
+  .theme-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* The backdrop swatches show the real pattern on the real canvas colour. */
+.theme-card__preview--bg {
+  background-color: var(--canvas);
+  background-repeat: repeat;
+}
+
+.theme-card__preview--bg .theme-card__bubble--out {
+  /* One bubble, as a readability check against the pattern behind it. */
+  background-image: var(--grad-brand);
+  width: 58%;
+  bottom: 12px;
+}

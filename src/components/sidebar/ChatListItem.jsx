@@ -2,6 +2,7 @@ import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
+import { attachmentLabel } from "../../lib/attachments";
 import { listTimestamp, sameId } from "../../lib/format";
 import {
   chatAvatarSeed,
@@ -70,10 +71,19 @@ export default function ChatListItem({
   let preview = isGroup ? "No messages yet" : "Say hello 👋";
   let previewIsPlaceholder = !last?.text;
 
-  if (last?.text) {
+  const prefixFor = () => {
     const mine = sameId(last.senderId, userId);
-    const prefix = mine ? "You: " : isGroup && last.senderId?.username ? `${last.senderId.username}: ` : "";
-    preview = `${prefix}${last.text}`;
+    if (mine) return "You: ";
+    return isGroup && last.senderId?.username ? `${last.senderId.username}: ` : "";
+  };
+
+  if (last?.attachmentUrl) {
+    /* "📷 Photo" reads better than a filename, and an attachment sent with a
+       caption shows the caption instead. */
+    preview = `${prefixFor()}${last.text || attachmentLabel(last)}`;
+    previewIsPlaceholder = false;
+  } else if (last?.text) {
+    preview = `${prefixFor()}${last.text}`;
   } else if (last?.encrypted) {
     // Sealed for a key this device doesn't hold.
     preview = "Encrypted message";

@@ -10,6 +10,17 @@ import {
 import { chatApi, scheduleApi, threadApi } from "../lib/api";
 import { id, sameId } from "../lib/format";
 import {
+  attachmentKind,
+  attachmentLabel,
+  checkFile,
+  hasAttachment,
+} from "../lib/attachments";
+import {
+  attachmentBytesOf,
+  clearAttachmentCache,
+  seedAttachment,
+} from "../lib/attachmentStore";
+import {
   chatDisplayName,
   isRestricted,
   sortChats,
@@ -60,6 +71,11 @@ export function ChatProvider({ children }) {
   const [composerText, setComposerText] = useState("");
   /** The message the composer is currently replying to, if any. */
   const [replyTarget, setReplyTarget] = useState(null);
+  /**
+   * File staged in the composer, waiting to be sent:
+   * `{ file, kind, previewUrl }`. Nothing is uploaded until send.
+   */
+  const [pendingAttachment, setPendingAttachment] = useState(null);
 
   const [typingNames, setTypingNames] = useState([]);
   const [selectedMessageIds, setSelectedMessageIds] = useState([]);
@@ -373,10 +389,137 @@ export function ChatProvider({ children }) {
 
   /* ============================ sending ================================= */
 
+  /* ========================= attachments =============================== */
+
+  /**
+   * Stage a file in the composer. Nothing is uploaded until the message is
+   * actually sent, so cancelling costs nothing and never leaves an orphan in
+   * blob storage.
+   */
+  const attachFile = useCallback(
+    (file) => {
+      const verdict = checkFile(file);
+      if (!verdict.ok) {
+        toast.error("Can't attach that", verdict.reason);
+        return false;
+      }
+
+      const kind = attachmentKind(file.type);
+
+      setPendingAttachment((current) => {
+        if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl);
+        return {
+          file,
+          kind,
+          // Only images and videos have anything worth previewing.
+          previewUrl: kind === "file" ? null : URL.createObjectURL(file),
+        };
+      });
+      return true;
+    },
+    [toast]
+  );
+
+  const clearAttachment = useCallback(() => {
+    setPendingAttachment((current) => {
+      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl);
+      return null;
+    });
+  }, []);
+
+  /**
+   * Build the body of an outgoing message: sealed or plaintext, with the
+   * attachment uploaded if there is one.
+   *
+   * The attachment is sealed with the *same* content key as the text, so the
+   * envelopes already in the payload unlock both. When the chat can't be
+   * encrypted the bytes go up as-is, matching how the text behaves.
+   *
+   * @param {{bytes: ArrayBuffer, fileName, mimeType, size, kind}} [attachment]
+   */
+  const buildBody = useCallback(
+    async ({ text, chat, visibility: audience, attachment }) => {
+      let bytes = attachment?.bytes || null;
+      let attachmentIv = null;
+      let body = { text };
+
+      if (canEncryptChat(chat, userId, getKeys())) {
+        try {
+          const sealed = await sealForChat(text, chat, userId, audience, bytes);
+          body = sealed.payload;
+          if (bytes) {
+            bytes = sealed.attachmentBytes;
+            attachmentIv = sealed.attachmentIv;
+          }
+        } catch (error) {
+          /* Sending in the clear beats not sending at all — the chat's
+             encryption notice already tells the user which state they're in. */
+          console.warn("Falling back to an unencrypted message:", error.message);
+          body = { text };
+          bytes = attachment?.bytes || null;
+          attachmentIv = null;
+        }
+      }
+
+      if (attachment) {
+        const upload = await chatApi.uploadAttachment({
+          blob: new Blob([bytes], {
+            // Sealed bytes are opaque; declaring the real type would be a lie.
+            type: attachmentIv ? "application/octet-stream" : attachment.mimeType,
+          }),
+          fileName: attachment.fileName,
+          mimeType: attachment.mimeType,
+          encrypted: Boolean(attachmentIv),
+        });
+
+        body = {
+          ...body,
+          attachmentUrl: upload.url,
+          attachmentIv,
+          attachmentMimeType: attachment.mimeType,
+          attachmentFileName: attachment.fileName,
+          attachmentSize: attachment.size,
+          attachmentKind: attachment.kind,
+        };
+      }
+
+      return body;
+    },
+    [userId, getKeys]
+  );
+
+  /** Read the staged file once, in the shape buildBody expects. */
+  const readPendingAttachment = useCallback(async () => {
+    if (!pendingAttachment) return null;
+    const { file, kind } = pendingAttachment;
+    return {
+      bytes: await file.arrayBuffer(),
+      fileName: file.name,
+      mimeType: file.type || "application/octet-stream",
+      size: file.size,
+      kind,
+    };
+  }, [pendingAttachment]);
+
+  /**
+   * @param {string} rawText
+   * @param {{standalone?: boolean, attachment?: object}} [options]
+   *   `standalone` sends this text as a message in its own right without
+   *   consuming the composer: the typed draft and any staged file are left
+   *   exactly as they were, and it is never swallowed by a pending schedule. That
+   *   is what a sticker tap needs — it shouldn't wipe a half-written message or
+   *   fire off an attachment early.
+   *   `attachment` sends this specific file instead of whatever is staged, which
+   *   is how a saved sticker is sent.
+   */
   const sendMessage = useCallback(
-    async (rawText) => {
-      const text = rawText.trim();
-      if (!text || !userId) return false;
+    async (rawText, options = {}) => {
+      const standalone = Boolean(options.standalone);
+      const explicitAttachment = options.attachment || null;
+      const text = (rawText || "").trim();
+      // An attachment can be sent on its own, with no caption.
+      if (!userId) return false;
+      if (!text && !explicitAttachment && (standalone || !pendingAttachment)) return false;
 
       const visibilityPayload = {
         visibilityType: visibility?.type || "all",
@@ -386,22 +529,21 @@ export function ChatProvider({ children }) {
       setSending(true);
       try {
         /* ---------- scheduled ---------- */
-        if (scheduleDraft?.when) {
+        if (scheduleDraft?.when && !standalone) {
           if (!activeChatIdRef.current) {
             toast.error("Open a chat first", "Scheduling needs an existing conversation.");
             return false;
           }
 
           /* Sealed now, for the audience as it stands now. The server holds
-             only ciphertext while the message waits in the queue. */
-          let body = { text };
-          if (canEncryptChat(activeChat, userId, getKeys())) {
-            try {
-              body = await sealForChat(text, activeChat, userId, visibility);
-            } catch (error) {
-              console.warn("Scheduling without encryption:", error.message);
-            }
-          }
+             only ciphertext while the message waits in the queue, and an
+             attachment is uploaded at this point too. */
+          const body = await buildBody({
+            text,
+            chat: activeChat,
+            visibility,
+            attachment: await readPendingAttachment(),
+          });
 
           if (scheduleDraft.editingId) {
             await scheduleApi.update(scheduleDraft.editingId, {
@@ -424,6 +566,7 @@ export function ChatProvider({ children }) {
           setScheduleDraft(null);
           setVisibility(null);
           setComposerText("");
+          clearAttachment();
           await refreshScheduled();
           return true;
         }
@@ -463,6 +606,13 @@ export function ChatProvider({ children }) {
         const tempId = `pending:${pendingSeqRef.current}`;
         const stagedVisibility = visibility;
         const stagedReply = replyTarget;
+        const stagedAttachment = standalone ? null : pendingAttachment;
+
+        /* Read the file before the composer is cleared below, since clearing
+           revokes the preview URL the staged object holds. An explicit
+           attachment (a saved sticker) wins over anything staged. */
+        const outgoingAttachment =
+          explicitAttachment || (standalone ? null : await readPendingAttachment());
 
         insertMessage({
           _id: tempId,
@@ -479,12 +629,27 @@ export function ChatProvider({ children }) {
           replyTo: stagedReply || null,
           createdAt: new Date().toISOString(),
           ...visibilityPayload,
+          /* Show the picture straight away from the local file rather than
+             waiting for the upload to finish and the CDN to serve it back. */
+          ...(outgoingAttachment
+            ? {
+                attachmentUrl: stagedAttachment?.previewUrl || "",
+                attachmentMimeType: outgoingAttachment.mimeType,
+                attachmentFileName: outgoingAttachment.fileName,
+                attachmentSize: outgoingAttachment.size,
+                attachmentKind: outgoingAttachment.kind,
+                attachmentLocal: true,
+              }
+            : {}),
         });
 
         // Free the composer immediately — the draft is already on screen.
         setVisibility(null);
-        setComposerText("");
         setReplyTarget(null);
+        if (!standalone) {
+          setComposerText("");
+          setPendingAttachment(null);
+        }
 
         /**
          * Encrypt whenever every participant has a key — direct chats and
@@ -496,27 +661,26 @@ export function ChatProvider({ children }) {
           ...visibilityPayload,
           replyTo: stagedReply ? id(stagedReply) : null,
         };
-        let payload = { chatId, senderId: userId, text, ...extras };
-
-        if (canEncryptChat(targetChat, userId, getKeys())) {
-          try {
-            payload = {
-              chatId,
-              senderId: userId,
-              ...extras,
-              ...(await sealForChat(text, targetChat, userId, stagedVisibility)),
-            };
-          } catch (error) {
-            console.warn("Falling back to an unencrypted message:", error.message);
-          }
-        }
 
         let saved;
         try {
-          saved = await chatApi.sendMessage(payload);
+          const body = await buildBody({
+            text,
+            chat: targetChat,
+            visibility: stagedVisibility,
+            attachment: outgoingAttachment,
+          });
+          saved = await chatApi.sendMessage({
+            chatId,
+            senderId: userId,
+            ...extras,
+            ...body,
+          });
         } catch (error) {
-          /* Leave the bubble in place, marked failed, so the text isn't lost
-             and the user can retry it. */
+          /* Leave the bubble in place, marked failed, so nothing is lost and the
+             user can retry. An attachment can't be retried from here — the file
+             handle is gone — so say so rather than offering a button that
+             silently drops it. */
           setMessages((current) =>
             current.map((message) =>
               id(message) === tempId
@@ -525,17 +689,29 @@ export function ChatProvider({ children }) {
                     pending: false,
                     failed: true,
                     status: "failed",
-                    retry: { text, visibility: stagedVisibility },
+                    retry: outgoingAttachment
+                      ? null
+                      : { text, visibility: stagedVisibility },
                   }
                 : message
             )
           );
-          toast.error("Message not sent", error.message);
+          toast.error(
+            outgoingAttachment ? "Attachment not sent" : "Message not sent",
+            error.message
+          );
           return false;
         }
 
         // The server never sees the text, so put it back for local rendering.
         const confirmed = { ...saved, text, decrypted: true };
+
+        /* The sender already holds the file in the clear — hand it to the cache
+           so their own bubble doesn't re-download and re-decrypt what it just
+           uploaded. */
+        if (outgoingAttachment) {
+          seedAttachment(id(confirmed), outgoingAttachment.bytes);
+        }
 
         setMessages((current) => {
           const withoutTemp = current.filter((message) => id(message) !== tempId);
@@ -569,6 +745,7 @@ export function ChatProvider({ children }) {
       scheduleDraft,
       draftPartner,
       replyTarget,
+      pendingAttachment,
       socket,
       toast,
       loadChats,
@@ -578,7 +755,42 @@ export function ChatProvider({ children }) {
       getKeys,
       insertMessage,
       patchChatRow,
+      buildBody,
+      readPendingAttachment,
+      clearAttachment,
     ]
+  );
+
+  /**
+   * Send a sticker from the user's collection.
+   *
+   * The stored copy is sealed to its owner, so it is unsealed here and re-sealed
+   * for this conversation — the collection's own key is never shared with the
+   * chat. Marked `sticker` so it renders large and frameless rather than as an
+   * image in a bubble.
+   */
+  const sendSavedSticker = useCallback(
+    async (sticker) => {
+      if (!sticker?.attachmentUrl) return false;
+
+      try {
+        const bytes = await attachmentBytesOf(sticker, privateKey());
+        return sendMessage("", {
+          standalone: true,
+          attachment: {
+            bytes,
+            fileName: sticker.attachmentFileName || "sticker.png",
+            mimeType: sticker.attachmentMimeType || "image/png",
+            size: bytes.byteLength ?? sticker.attachmentSize ?? 0,
+            kind: "sticker",
+          },
+        });
+      } catch (error) {
+        toast.error("Couldn't send that sticker", error.message);
+        return false;
+      }
+    },
+    [sendMessage, toast]
   );
 
   /**
@@ -594,7 +806,12 @@ export function ChatProvider({ children }) {
 
       const picked = messages
         .filter((message) => messageIds.includes(id(message)))
-        .filter((message) => message.text && !message.decryptError);
+        /* Anything unreadable here is unreadable to re-seal, and an attachment
+           is forwardable on its own. */
+        .filter(
+          (message) =>
+            !message.decryptError && (Boolean(message.text) || hasAttachment(message))
+        );
 
       if (!picked.length) {
         toast.error("Nothing to forward", "These messages can't be read on this device.");
@@ -612,32 +829,49 @@ export function ChatProvider({ children }) {
         }
 
         for (const message of picked) {
-          let payload = {
-            chatId: id(target),
-            senderId: userId,
-            text: message.text,
-            forwarded: true,
-          };
-
-          if (canEncryptChat(target, userId, getKeys())) {
-            try {
-              payload = {
-                chatId: id(target),
-                senderId: userId,
-                forwarded: true,
-                ...(await sealForChat(message.text, target, userId, null)),
-              };
-            } catch (error) {
-              console.warn("Forwarding without encryption:", error.message);
-            }
-          }
-
           try {
+            /**
+             * Ciphertext can't be moved between chats — each destination has a
+             * different audience, so the copy has to be sealed again from the
+             * plaintext. For an attachment that means the bytes too: fetched and
+             * decrypted once here (the store caches them), then re-encrypted for
+             * the new chat and uploaded as a distinct object. Sharing the stored
+             * file across chats would mean sharing its content key, which would
+             * hand the new chat's members a key to the original.
+             */
+            let attachment = null;
+            if (hasAttachment(message)) {
+              // eslint-disable-next-line no-await-in-loop
+              const bytes = await attachmentBytesOf(message, privateKey());
+              attachment = {
+                bytes,
+                fileName: message.attachmentFileName,
+                mimeType: message.attachmentMimeType || "application/octet-stream",
+                size: message.attachmentSize,
+                kind: message.attachmentKind || "file",
+              };
+            }
+
             // eslint-disable-next-line no-await-in-loop
-            const saved = await chatApi.sendMessage(payload);
+            const body = await buildBody({
+              text: message.text || "",
+              chat: target,
+              visibility: null,
+              attachment,
+            });
+
+            // eslint-disable-next-line no-await-in-loop
+            const saved = await chatApi.sendMessage({
+              chatId: id(target),
+              senderId: userId,
+              forwarded: true,
+              ...body,
+            });
+
             sent += 1;
+            if (attachment) seedAttachment(id(saved), attachment.bytes);
             if (sameId(target, activeChatIdRef.current)) {
-              insertMessage({ ...saved, text: message.text, decrypted: true });
+              insertMessage({ ...saved, text: message.text || "", decrypted: true });
             }
           } catch (error) {
             failed += 1;
@@ -661,7 +895,7 @@ export function ChatProvider({ children }) {
 
       return sent > 0;
     },
-    [messages, userId, getKeys, toast, loadChats, insertMessage]
+    [messages, userId, getKeys, toast, loadChats, insertMessage, buildBody]
   );
 
   /** Re-send a message whose delivery failed, reusing its original audience. */
@@ -934,7 +1168,10 @@ export function ChatProvider({ children }) {
 
       // Decrypt once, then reuse for the bubble, the preview and the toast.
       const plaintext = await openSocketMessage(data, privateKey());
-      const readable = plaintext || (data.encrypted ? "" : data.text || "");
+      /* null means "couldn't be opened". An empty string is a real, successful
+         result — that's what a file sent without a caption decrypts to. */
+      const undecryptable = data.encrypted && plaintext === null;
+      const readable = undecryptable ? "" : plaintext ?? data.text ?? "";
 
       const message = {
         _id: data.messageId,
@@ -947,12 +1184,25 @@ export function ChatProvider({ children }) {
         text: readable,
         status: data.status || "sent",
         encrypted: Boolean(data.encrypted),
-        decrypted: data.encrypted ? Boolean(plaintext) : true,
-        decryptError: data.encrypted && !plaintext ? "failed" : undefined,
+        decrypted: !undecryptable,
+        decryptError: undecryptable ? "failed" : undefined,
         visibilityType: data.visibilityType || "all",
         visibleTo: data.visibleTo || [],
         forwarded: Boolean(data.forwarded),
         createdAt: data.createdAt || new Date().toISOString(),
+        /* Kept alongside the envelope below, which is what unseals the bytes. */
+        attachmentUrl: data.attachmentUrl || null,
+        attachmentIv: data.attachmentIv || null,
+        attachmentMimeType: data.attachmentMimeType || null,
+        attachmentFileName: data.attachmentFileName || null,
+        attachmentSize: data.attachmentSize ?? null,
+        attachmentKind: data.attachmentKind || null,
+        /* An attachment is decrypted lazily, so the pieces needed to do it later
+           have to survive on the message itself. */
+        ciphertext: data.ciphertext,
+        iv: data.iv,
+        ephemeralPublicKey: data.ephemeralPublicKey,
+        envelope: data.envelope,
       };
 
       if (isActive) insertMessage(message, { replyToId: data.replyToId });
@@ -961,14 +1211,17 @@ export function ChatProvider({ children }) {
         const senderName = data.sender || "New message";
         toast.push({
           title: senderName,
-          text: readable || (data.encrypted ? "Encrypted message" : ""),
+          text:
+            readable ||
+            (data.attachmentUrl ? attachmentLabel(data) : "") ||
+            (undecryptable ? "Encrypted message" : ""),
           tone: data.restricted ? "lock" : "message",
           onClick: () => openChat({ _id: incomingChatId }),
         });
 
         showDesktopNotification({
           title: `${senderName} · WhatsUp`,
-          body: readable || "New message",
+          body: readable || (data.attachmentUrl ? attachmentLabel(data) : "") || "New message",
           icon: user?.profilePic || undefined,
         });
       }
@@ -1094,8 +1347,17 @@ export function ChatProvider({ children }) {
     []
   );
 
-  /* Never let decrypted text linger in memory across accounts. */
-  useEffect(() => () => clearPlaintextCache(), [userId]);
+  /* Never let decrypted content linger in memory across accounts. */
+  useEffect(
+    () => () => {
+      clearPlaintextCache();
+      clearAttachmentCache();
+    },
+    [userId]
+  );
+
+  /* A staged file that was never sent shouldn't keep its preview blob alive. */
+  useEffect(() => () => clearAttachment(), [clearAttachment]);
 
   /* Re-render messages once keys become available (e.g. unlocked mid-session). */
   useEffect(() => {
@@ -1142,6 +1404,7 @@ export function ChatProvider({ children }) {
       setComposerText,
       replyTarget,
       setReplyTarget,
+      pendingAttachment,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
@@ -1161,12 +1424,15 @@ export function ChatProvider({ children }) {
       closeChat,
       startDraftChat,
       sendMessage,
+      sendSavedSticker,
       forwardMessages,
 
       /* composer modifiers */
       setVisibility,
       setScheduleDraft,
       refreshScheduled,
+      attachFile,
+      clearAttachment,
 
       /* typing */
       notifyTyping,
@@ -1202,6 +1468,7 @@ export function ChatProvider({ children }) {
       sending,
       composerText,
       replyTarget,
+      pendingAttachment,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
@@ -1219,6 +1486,7 @@ export function ChatProvider({ children }) {
       closeChat,
       startDraftChat,
       sendMessage,
+      sendSavedSticker,
       forwardMessages,
       refreshScheduled,
       notifyTyping,
@@ -1234,6 +1502,8 @@ export function ChatProvider({ children }) {
       closeThread,
       sendThreadMessage,
       withRefresh,
+      attachFile,
+      clearAttachment,
     ]
   );
 

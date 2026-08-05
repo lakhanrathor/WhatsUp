@@ -2,8 +2,10 @@ const express = require("express");
 
 const ScheduledMessage = require("../models/ScheduledMessage");
 const {
+  applyAttachment,
   applyEncryptedPayload,
   forRecipient,
+  validateAttachment,
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
@@ -39,6 +41,9 @@ router.post("/schedule", async (req, res) => {
 
     /* Sealed in the browser when queued, so nothing readable waits on the
        server until delivery. */
+    const attachmentProblem = validateAttachment(req.body, { encrypted });
+    if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
+
     if (encrypted) {
       const problem = validateEncryptedPayload({
         ciphertext,
@@ -47,7 +52,7 @@ router.post("/schedule", async (req, res) => {
         envelopes,
       });
       if (problem) return res.status(400).json({ message: problem });
-    } else if (!text) {
+    } else if (!text && !req.body.attachmentUrl) {
       return res.status(400).json({ message: "Missing required fields." });
     }
 
@@ -75,8 +80,10 @@ router.post("/schedule", async (req, res) => {
         cryptoVersion,
       });
     } else {
-      scheduledMessage.text = text;
+      scheduledMessage.text = String(text || "").trim() ? text : undefined;
     }
+
+    applyAttachment(scheduledMessage, req.body);
 
     await scheduledMessage.save();
 
@@ -149,6 +156,9 @@ router.put("/:id", async (req, res) => {
       if (problem) return res.status(400).json({ message: problem });
     }
 
+    const attachmentProblem = validateAttachment(req.body, { encrypted });
+    if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
+
     const pending = await ScheduledMessage.findOne({
       _id: req.params.id,
       status: "scheduled",
@@ -189,6 +199,10 @@ router.put("/:id", async (req, res) => {
       pending.envelopes = undefined;
       pending.cryptoVersion = 0;
     }
+
+    /* Re-sealing an edited body invalidates the old ciphertext, so a re-sent
+       attachment replaces it wholesale rather than being merged. */
+    if (req.body.attachmentUrl) applyAttachment(pending, req.body);
 
     await pending.save();
 

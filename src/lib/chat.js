@@ -31,8 +31,31 @@ export function isGroupAdmin(chat, userId) {
   return Boolean(chat?.admin) && sameId(chat.admin, userId);
 }
 
+/**
+ * Who is currently in this conversation.
+ *
+ * `activeMembers` can't be trusted blindly. An empty array is truthy in
+ * JavaScript, so the obvious `chat.activeMembers || chat.members` hands back an
+ * empty list for every conversation created before that field was maintained —
+ * which every direct chat here is. That made encryption report "this
+ * conversation has no one else in it yet" and quietly sent those messages in the
+ * clear. The server has always used a length check (see lib/realtime.js), so
+ * this brings the client in line with it.
+ */
 export function activeMembersOf(chat) {
-  return chat?.activeMembers || chat?.members || [];
+  if (!chat) return [];
+  const members = chat.members || [];
+
+  // A 1:1 chat has no way to remove anyone, so its members are always the audience.
+  if (chat.type === "private") return members;
+
+  if (chat.activeMembers?.length) return chat.activeMembers;
+
+  /* A legacy group with no active list: rebuild it from members minus anyone on
+     record as removed. Falling back to `members` wholesale would re-admit people
+     who were removed — and would address message envelopes to them. */
+  const removed = new Set((chat.removedMembers || []).map((entry) => id(entry?.user)));
+  return members.filter((member) => !removed.has(id(member)));
 }
 
 export function isActiveMember(chat, userId) {

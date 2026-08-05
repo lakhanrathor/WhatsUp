@@ -58,6 +58,17 @@ async function processScheduledMessages(io) {
         message.text = claimed.text;
       }
 
+      /* The attachment was uploaded (and sealed) when the message was queued —
+         the worker just carries the pointer across. */
+      if (claimed.attachmentUrl) {
+        message.attachmentUrl = claimed.attachmentUrl;
+        message.attachmentIv = claimed.attachmentIv;
+        message.attachmentMimeType = claimed.attachmentMimeType;
+        message.attachmentFileName = claimed.attachmentFileName;
+        message.attachmentSize = claimed.attachmentSize;
+        message.attachmentKind = claimed.attachmentKind;
+      }
+
       await message.save();
 
       /* Keep the chat list accurate: unread counts + last message. */

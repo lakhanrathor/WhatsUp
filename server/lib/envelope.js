@@ -41,9 +41,87 @@ const ENCRYPTED_FIELDS = {
   cryptoVersion: { type: Number, default: 0 },
 };
 
-/** Body is required only when the document isn't encrypted. */
+/**
+ * An attached image, video or document, sent alongside or instead of text.
+ *
+ * Only the file's *bytes* are protected. When a conversation is encrypted,
+ * `attachmentUrl` points at ciphertext sealed with the very same per-message
+ * content key the envelopes above carry — under its own IV, because a nonce must
+ * never be reused with one key. So the existing envelope list unlocks both the
+ * text and the file, and the audience of an attachment is enforced by exactly
+ * the same cryptography.
+ *
+ * The metadata (name, type, size) stays readable by the server even in an
+ * encrypted chat. That is the same simplification every mainstream messenger
+ * makes: hiding *content* is the goal; hiding the fact that "a 2MB video was
+ * sent" needs padding and blinding, which this app doesn't attempt.
+ */
+const ATTACHMENT_FIELDS = {
+  attachmentUrl: { type: String, default: null },
+
+  /** AES-GCM nonce for the stored bytes. Null when the chat is unencrypted. */
+  attachmentIv: { type: String, default: null },
+
+  attachmentMimeType: { type: String, default: null },
+  attachmentFileName: { type: String, default: null },
+  attachmentSize: { type: Number, default: null },
+
+  /**
+   * How to render it: inline image, inline video, a generic file row, or a
+   * sticker (an image drawn large and frameless, with no bubble around it).
+   */
+  attachmentKind: {
+    type: String,
+    enum: ["image", "video", "file", "sticker", null],
+    default: null,
+  },
+};
+
+/**
+ * Body is required only when the document is neither encrypted nor carrying an
+ * attachment — a picture sent with no caption has no text at all.
+ */
 function bodyRequired() {
-  return !this.encrypted;
+  return !this.encrypted && !this.attachmentUrl;
+}
+
+/** Copy a validated attachment onto a Mongoose document. */
+function applyAttachment(doc, payload) {
+  if (!payload?.attachmentUrl) return;
+  doc.attachmentUrl = payload.attachmentUrl;
+  doc.attachmentIv = payload.attachmentIv || null;
+  doc.attachmentMimeType = payload.attachmentMimeType || "application/octet-stream";
+  doc.attachmentFileName = payload.attachmentFileName || "file";
+  doc.attachmentSize = Number(payload.attachmentSize) || 0;
+  doc.attachmentKind = payload.attachmentKind || "file";
+}
+
+const ATTACHMENT_KINDS = new Set(["image", "video", "file", "sticker"]);
+
+/** Reject anything that clearly isn't a usable attachment descriptor. */
+function validateAttachment(payload, { encrypted } = {}) {
+  const { attachmentUrl, attachmentIv, attachmentMimeType, attachmentFileName, attachmentSize, attachmentKind } =
+    payload || {};
+
+  if (!attachmentUrl) return null; // no attachment is always fine
+  if (typeof attachmentUrl !== "string" || !/^https?:\/\//.test(attachmentUrl)) {
+    return "Malformed attachment URL.";
+  }
+  if (!attachmentMimeType || !attachmentFileName) {
+    return "An attachment needs a file name and type.";
+  }
+  if (!Number.isFinite(Number(attachmentSize)) || Number(attachmentSize) <= 0) {
+    return "An attachment needs its size.";
+  }
+  if (attachmentKind && !ATTACHMENT_KINDS.has(attachmentKind)) {
+    return "Unknown attachment kind.";
+  }
+  /* Sealed bytes are unopenable without their nonce, exactly like the text
+     ciphertext beside them. */
+  if (encrypted && !attachmentIv) {
+    return "An encrypted attachment needs an IV.";
+  }
+  return null;
 }
 
 const idOf = (value) => (value ? String(value._id || value) : "");
@@ -117,9 +195,12 @@ function forRecipient(doc, userId) {
 module.exports = {
   envelopeSchema,
   ENCRYPTED_FIELDS,
+  ATTACHMENT_FIELDS,
   bodyRequired,
   validateEncryptedPayload,
   applyEncryptedPayload,
+  validateAttachment,
+  applyAttachment,
   hasEnvelope,
   isHiddenFor,
   forRecipient,

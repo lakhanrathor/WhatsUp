@@ -4,17 +4,22 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
+const cloudinary = require("../config/cloudinary");
+const { uploadSingleAttachment } = require("../middleware/attachmentUpload");
 const {
+  activeMembersOf,
   broadcastMessage,
   notifyChatChanged,
   emitToUsers,
   idOf,
 } = require("../lib/realtime");
 const {
+  applyAttachment,
   applyEncryptedPayload,
   forRecipient,
   hasEnvelope,
   isHiddenFor,
+  validateAttachment,
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
@@ -185,6 +190,50 @@ router.post("/private-chat", async (req, res) => {
   }
 });
 
+/* --------------------------- upload attachment -------------------------- */
+
+/**
+ * Store one attachment's bytes and report where they landed.
+ *
+ * `encrypted` arrives as a string because this is multipart form data. When it
+ * is set the body is ciphertext the browser already sealed, so it must go up as
+ * `raw` and come back byte-identical; Cloudinary's image and video pipelines
+ * would re-encode it and break decryption. Plaintext pictures and clips still
+ * get the normal handling for their type, which is what makes CDN thumbnails and
+ * streaming work in an unencrypted chat.
+ */
+router.post("/upload-attachment", uploadSingleAttachment, async (req, res) => {
+  try {
+    if (!req.file) return res.status(400).json({ message: "No file received." });
+
+    const encrypted = req.body?.encrypted === "true";
+    const mimeType = String(req.body?.mimeType || req.file.mimetype || "");
+    const inlineMedia = mimeType.startsWith("image/") || mimeType.startsWith("video/");
+
+    const result = await new Promise((resolve, reject) => {
+      const stream = cloudinary.uploader.upload_stream(
+        {
+          folder: "whatsup_attachments",
+          resource_type: encrypted || !inlineMedia ? "raw" : "auto",
+        },
+        (error, uploaded) => (error ? reject(error) : resolve(uploaded))
+      );
+      stream.end(req.file.buffer);
+    });
+
+    return res.json({
+      url: result.secure_url,
+      bytes: result.bytes,
+      resourceType: result.resource_type,
+    });
+  } catch (error) {
+    console.error("Attachment upload failed:", error.message);
+    return res
+      .status(502)
+      .json({ message: "Couldn't store that file. Check your connection and try again." });
+  }
+});
+
 /* ---------------------------- send message ----------------------------- */
 
 router.post("/send-message", async (req, res) => {
@@ -209,7 +258,11 @@ router.post("/send-message", async (req, res) => {
       return res.status(400).json({ message: "chatId and senderId are required." });
     }
 
-    /* Either an end-to-end encrypted payload, or plaintext. */
+    const attachmentProblem = validateAttachment(req.body, { encrypted });
+    if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
+
+    /* Either an end-to-end encrypted payload, or plaintext. An attachment can
+       stand on its own, so it satisfies the "there must be a body" rule. */
     if (encrypted) {
       const problem = validateEncryptedPayload({
         ciphertext,
@@ -218,8 +271,10 @@ router.post("/send-message", async (req, res) => {
         envelopes,
       });
       if (problem) return res.status(400).json({ message: problem });
-    } else if (!text || !String(text).trim()) {
-      return res.status(400).json({ message: "chatId, senderId and text are required." });
+    } else if (!req.body.attachmentUrl && !String(text || "").trim()) {
+      return res
+        .status(400)
+        .json({ message: "A message needs either text or an attachment." });
     }
 
     const chat = await Chat.findById(chatId);
@@ -229,7 +284,7 @@ router.post("/send-message", async (req, res) => {
       const isAdmin = idOf(chat.admin) === String(senderId);
 
       /* Still a participant? */
-      const stillMember = (chat.activeMembers || []).some(
+      const stillMember = activeMembersOf(chat).some(
         (id) => idOf(id) === String(senderId)
       );
       if (!stillMember) {
@@ -298,8 +353,11 @@ router.post("/send-message", async (req, res) => {
         cryptoVersion,
       });
     } else {
-      message.text = text;
+      // An attachment with no caption legitimately has no text at all.
+      message.text = String(text || "").trim() ? text : undefined;
     }
+
+    applyAttachment(message, req.body);
 
     await message.save();
 
@@ -811,7 +869,7 @@ router.put("/leave-group", async (req, res) => {
       return res.status(400).json({ message: "You can only leave group chats." });
     }
 
-    const isMember = (chat.activeMembers || []).some(
+    const isMember = activeMembersOf(chat).some(
       (member) => idOf(member) === String(userId)
     );
     if (!isMember) {

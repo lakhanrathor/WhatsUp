@@ -1,0 +1,118 @@
+import Icon from "../ui/Icon";
+import useAttachment from "../../hooks/useAttachment";
+import { usePhotoViewer } from "../../context/PhotoViewerContext";
+import { fileExtension, formatBytes } from "../../lib/attachments";
+
+/**
+ * The attachment part of a bubble: an inline picture, an inline video, or a row
+ * for anything else.
+ *
+ * Sealed media has to be downloaded and unsealed before it can be shown, so a
+ * placeholder holds the space until it is ready — see useAttachment for why that
+ * only happens once the bubble is near the viewport.
+ */
+export default function MessageAttachment({ message }) {
+  const { url, loading, error, save, saving, ref } = useAttachment(message);
+  const { openPhoto } = usePhotoViewer();
+
+  const kind = message.attachmentKind || "file";
+  const name = message.attachmentFileName || "file";
+  const size = formatBytes(message.attachmentSize);
+
+  /* Still uploading: the sender's own optimistic bubble, which already has the
+     local file to show, so only a document row needs a spinner here. */
+  const pending = Boolean(message.pending);
+
+  if (error) {
+    return (
+      <div className="attach attach--error" ref={ref}>
+        <Icon name="alert" size={15} />
+        <span>{error}</span>
+      </div>
+    );
+  }
+
+  /* A sticker is an image without the frame: no bubble, no crop, no zoom. */
+  if (kind === "sticker") {
+    return (
+      <div className="attach attach--sticker" ref={ref}>
+        {url ? (
+          <img src={url} alt={name} className="attach__sticker" />
+        ) : (
+          <div className="attach__placeholder attach__placeholder--sticker">
+            {loading ? <span className="spinner" /> : <Icon name="sticker" size={20} />}
+          </div>
+        )}
+        {pending && <span className="attach__uploading">Sending…</span>}
+      </div>
+    );
+  }
+
+  if (kind === "image") {
+    return (
+      <div className="attach attach--image" ref={ref}>
+        {url ? (
+          <button
+            type="button"
+            className="attach__image-btn"
+            onClick={(event) => {
+              event.stopPropagation();
+              // Reuses the same lightbox that profile photos open in.
+              openPhoto({ src: url, name });
+            }}
+            title="View full size"
+          >
+            <img src={url} alt={name} className="attach__image" />
+          </button>
+        ) : (
+          <div className="attach__placeholder">
+            {loading ? <span className="spinner" /> : <Icon name="image" size={22} />}
+          </div>
+        )}
+        {pending && <span className="attach__uploading">Uploading…</span>}
+      </div>
+    );
+  }
+
+  if (kind === "video") {
+    return (
+      <div className="attach attach--video" ref={ref}>
+        {url ? (
+          <video className="attach__video" src={url} controls preload="metadata" />
+        ) : (
+          <div className="attach__placeholder">
+            {loading ? <span className="spinner" /> : <Icon name="film" size={22} />}
+          </div>
+        )}
+        {pending && <span className="attach__uploading">Uploading…</span>}
+      </div>
+    );
+  }
+
+  return (
+    <div className="attach attach--file" ref={ref}>
+      <span className="attach__ext">{fileExtension(name)}</span>
+
+      <span className="attach__file-body">
+        <span className="attach__file-name">{name}</span>
+        <span className="attach__file-meta">
+          {pending ? "Uploading…" : size}
+        </span>
+      </span>
+
+      <button
+        type="button"
+        className="attach__download"
+        onClick={(event) => {
+          event.stopPropagation();
+          save();
+        }}
+        disabled={saving || pending}
+        aria-label={`Download ${name}`}
+        title="Download"
+      >
+        {saving ? <span className="spinner" /> : <Icon name="download" size={16} />}
+      </button>
+    </div>
+  );
+}

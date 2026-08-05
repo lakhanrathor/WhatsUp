@@ -5,11 +5,13 @@ import Icon from "../ui/Icon";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import {
+  activeMembersOf,
   chatAvatarSeed,
   chatAvatarSrc,
   chatDisplayName,
   sendPermission,
 } from "../../lib/chat";
+import { hasAttachment } from "../../lib/attachments";
 import { id, pluralize } from "../../lib/format";
 
 /**
@@ -54,9 +56,15 @@ export default function ForwardModal({ open, onClose, messageIds }) {
     );
   };
 
+  /**
+   * Mirrors what forwardMessages will actually accept. A file sent without a
+   * caption has no text at all, so requiring text here used to warn that a
+   * perfectly readable photo "can't be read on this device".
+   */
   const readable = (messageIds || []).filter((messageId) => {
     const message = messages.find((item) => id(item) === messageId);
-    return message?.text && !message.decryptError;
+    if (!message || message.decryptError) return false;
+    return Boolean(message.text) || hasAttachment(message);
   }).length;
 
   const send = async () => {
@@ -156,7 +164,7 @@ export default function ForwardModal({ open, onClose, messageIds }) {
                   <span className="user-row__name">{name}</span>
                   <span className="user-row__meta">
                     {chat.type === "group"
-                      ? pluralize((chat.activeMembers || chat.members || []).length, "member")
+                      ? pluralize(activeMembersOf(chat).length, "member")
                       : "Direct message"}
                   </span>
                 </span>

@@ -19,6 +19,7 @@ const authRoutes = require("./routes/authRoutes");
 const chatRoutes = require("./routes/chatRoutes");
 const threadRoutes = require("./routes/threadRoutes");
 const scheduledMessageRoutes = require("./routes/scheduledMessageRoutes");
+const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
 
@@ -72,6 +73,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/thread", threadRoutes);
 app.use("/api/scheduled", scheduledMessageRoutes);
+app.use("/api/stickers", stickerRoutes);
 
 /* --------------------- Built React app (production) --------------------- */
 

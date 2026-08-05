@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 
 const {
   ENCRYPTED_FIELDS,
+  ATTACHMENT_FIELDS,
   bodyRequired
 } = require("../lib/envelope");
 
@@ -31,6 +32,10 @@ required: bodyRequired
 },
 
 ...ENCRYPTED_FIELDS,
+
+/* A scheduled attachment is uploaded (and sealed) when it is queued, so the
+   worker only has to copy these across when the message goes out. */
+...ATTACHMENT_FIELDS,
 
 visibilityType:{
 type:String,

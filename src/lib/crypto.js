@@ -384,11 +384,22 @@ async function deriveEnvelopeKey(privateKey, publicKey, contextSalt) {
 /**
  * Encrypt one message for an explicit audience.
  *
+ * An attachment rides along on the *same* content key, under its own separate
+ * IV — reusing a nonce with one AES-GCM key is catastrophic, but reusing the key
+ * itself across two distinct nonces is exactly what it is designed for. That
+ * means the single set of envelopes already unlocks both the caption and the
+ * file, so an attachment's audience is enforced by the same cryptography with no
+ * extra key material to distribute.
+ *
+ * The sealed bytes come back as `attachmentBytes` for the caller to upload; they
+ * are deliberately not base64'd, so a 5MB video doesn't become a 6.7MB string.
+ *
  * @param {string} plaintext
  * @param {Array<{userId: string, publicKey: string}>} recipients
- * @returns {Promise<{ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion}>}
+ * @param {Uint8Array|ArrayBuffer} [attachmentBytes] raw file contents
+ * @returns {Promise<{ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion, attachmentBytes?, attachmentIv?}>}
  */
-export async function encryptMessage(plaintext, recipients) {
+export async function encryptMessage(plaintext, recipients, attachmentBytes) {
   assertCryptoAvailable();
 
   if (!recipients?.length) {
@@ -407,6 +418,20 @@ export async function encryptMessage(plaintext, recipients) {
     contentKey,
     encoder.encode(plaintext)
   );
+
+  let sealedAttachment = null;
+  if (attachmentBytes) {
+    const attachmentIv = randomBytes(IV_BYTES);
+    const sealed = await subtle().encrypt(
+      { name: "AES-GCM", iv: attachmentIv },
+      contentKey,
+      attachmentBytes
+    );
+    sealedAttachment = {
+      attachmentBytes: new Uint8Array(sealed),
+      attachmentIv: toBase64(attachmentIv),
+    };
+  }
 
   /* One-shot sender key: never reused, so it can't link messages together. */
   const ephemeral = await generateIdentityKeyPair();
@@ -440,20 +465,19 @@ export async function encryptMessage(plaintext, recipients) {
     ephemeralPublicKey,
     envelopes,
     cryptoVersion: CRYPTO_VERSION,
+    ...(sealedAttachment || {}),
   };
 }
 
 /**
- * Decrypt a message using this user's envelope.
+ * Recover the per-message content key from this user's envelope.
  *
- * @param {{ciphertext, iv, ephemeralPublicKey, envelope: {wrapped, iv}}} payload
- * @param {CryptoKey} privateKey identity private key
+ * Split out because a message's text and its attachment share one content key:
+ * unwrapping happens once, then each piece is opened with its own IV.
  */
-export async function decryptMessage(payload, privateKey) {
-  assertCryptoAvailable();
-
-  const { ciphertext, iv, ephemeralPublicKey, envelope } = payload;
-  if (!ciphertext || !envelope?.wrapped) {
+async function unwrapContentKey(payload, privateKey) {
+  const { ephemeralPublicKey, envelope } = payload;
+  if (!envelope?.wrapped) {
     throw new Error("This message has no envelope for you.");
   }
 
@@ -470,13 +494,28 @@ export async function decryptMessage(payload, privateKey) {
     fromBase64(envelope.wrapped)
   );
 
-  const contentKey = await subtle().importKey(
+  return subtle().importKey(
     "raw",
     rawContentKey,
     { name: "AES-GCM", length: AES_LENGTH },
     false,
     ["decrypt"]
   );
+}
+
+/**
+ * Decrypt a message using this user's envelope.
+ *
+ * @param {{ciphertext, iv, ephemeralPublicKey, envelope: {wrapped, iv}}} payload
+ * @param {CryptoKey} privateKey identity private key
+ */
+export async function decryptMessage(payload, privateKey) {
+  assertCryptoAvailable();
+
+  const { ciphertext, iv } = payload;
+  if (!ciphertext) throw new Error("This message has no body.");
+
+  const contentKey = await unwrapContentKey(payload, privateKey);
 
   const plaintext = await subtle().decrypt(
     { name: "AES-GCM", iv: fromBase64(iv) },
@@ -485,4 +524,28 @@ export async function decryptMessage(payload, privateKey) {
   );
 
   return decoder.decode(plaintext);
+}
+
+/**
+ * Decrypt an attachment's bytes with the same envelope that opens its message.
+ *
+ * @param {{ephemeralPublicKey, envelope, attachmentIv}} payload
+ * @param {ArrayBuffer|Uint8Array} sealedBytes as downloaded from storage
+ * @param {CryptoKey} privateKey identity private key
+ * @returns {Promise<ArrayBuffer>} the original file contents
+ */
+export async function decryptAttachment(payload, sealedBytes, privateKey) {
+  assertCryptoAvailable();
+
+  if (!payload?.attachmentIv) {
+    throw new Error("This attachment has no IV.");
+  }
+
+  const contentKey = await unwrapContentKey(payload, privateKey);
+
+  return subtle().decrypt(
+    { name: "AES-GCM", iv: fromBase64(payload.attachmentIv) },
+    contentKey,
+    sealedBytes
+  );
 }
