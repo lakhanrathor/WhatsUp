@@ -140,6 +140,10 @@
      turning instant jumps into animations whose early frames look like the
      reader scrolling upwards — which spuriously triggered history paging.
      The component passes the behavior it wants per call instead. */
+
+  /* Swiping an outgoing bubble to reply nudges it toward the right edge, and it
+     must not be able to spill into a horizontal scrollbar. */
+  overflow-x: hidden;
 }
 
 /* Pins a short transcript to the bottom of the pane (like every other chat
@@ -281,12 +285,43 @@
 
 /* ---- Row -------------------------------------------------------------- */
 .msg-row {
+  position: relative;
   display: flex;
   align-items: flex-end;
   gap: var(--sp-2);
   max-width: 100%;
   padding: 1px 0;
   animation: msg-in var(--dur-slow) var(--ease-out);
+  /* Vertical panning stays with the scroller; horizontal drags come to us, which
+     is what makes swipe-to-reply possible without hijacking the scroll. */
+  touch-action: pan-y;
+}
+
+/* No easing while the finger is down, or the bubble lags behind it. */
+.msg-row--swiping .msg-row__stack {
+  transition: none;
+}
+
+/**
+ * Reply affordance. Absolutely positioned just outside the bubble's left edge and
+ * inside the stack, so it travels with the message and stays beside it for both
+ * incoming and outgoing rows.
+ */
+.msg-row__swipe-hint {
+  position: absolute;
+  right: 100%;
+  top: 50%;
+  display: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: -15px 8px 0 0;
+  border-radius: var(--r-full);
+  background: var(--surface-3);
+  color: var(--brand-500);
+  opacity: var(--swipe, 0);
+  transform: scale(calc(0.72 + (var(--swipe, 0) * 0.28)));
+  pointer-events: none;
 }
 
 @keyframes msg-in {
@@ -314,10 +349,15 @@
 }
 
 .msg-row__stack {
+  /* Anchors the swipe-to-reply hint just outside the bubble. */
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 3px;
   min-width: 0;
+  /* The bubble follows the finger during a swipe-to-reply; the row stays put. */
+  transform: translateX(var(--swipe-x, 0px));
+  transition: transform var(--dur) var(--ease-out);
   max-width: min(640px, 74%);
 }
 
@@ -605,12 +645,32 @@
   pointer-events: auto;
 }
 
-/* Touch devices: always available, no hover to rely on. */
+/**
+ * Touch devices have no hover, so these used to be pinned open — which put a
+ * reply arrow, a forward arrow and a select circle beside every single message
+ * and made the conversation look like a toolbar. On touch they're hidden
+ * entirely: replying is a swipe, and everything else lives behind a long-press.
+ */
 @media (hover: none) {
   .msg-row__tools {
+    display: none;
+  }
+
+  /* Once selecting, the row needs its checkbox — but only the checkbox; forward
+     and delete are already in the header for the whole selection. */
+  .msg-row--selecting .msg-row__tools {
+    display: flex;
     opacity: 1;
     transform: none;
     pointer-events: auto;
+  }
+
+  .msg-row--selecting .msg-row__tools .icon-btn {
+    display: none;
+  }
+
+  .msg-row__swipe-hint {
+    display: grid;
   }
 }
 
@@ -840,6 +900,15 @@
 
 .composer__input::placeholder {
   color: var(--text-3);
+  /**
+   * A textarea wraps its placeholder like ordinary text, so on a narrow screen —
+   * especially in a group, where the audience-lock button also takes a slot —
+   * "Type a message" broke onto a second line and the pill grew to fit it. Clip
+   * it to one line instead; the field still scrolls normally once typing starts.
+   */
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* The pill itself shows focus via :focus-within — a second ring inside it
@@ -945,6 +1014,26 @@
 
   .bubble {
     font-size: var(--text-base);
+  }
+
+  /* Claw back room for the text field: on the narrowest screens it's the tool
+     buttons, not the message, that should give way. */
+  .composer__bar {
+    gap: 2px;
+  }
+
+  .composer__input {
+    padding: 9px 4px;
+  }
+
+  .composer__tools .icon-btn {
+    width: 34px;
+    height: 34px;
+  }
+
+  .composer__send {
+    width: 38px;
+    height: 38px;
   }
 }
 

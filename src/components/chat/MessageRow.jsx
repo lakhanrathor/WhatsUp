@@ -11,6 +11,13 @@ import { isRestricted, restrictionLabel } from "../../lib/chat";
 
 const LONG_PRESS_MS = 480;
 
+/* Swipe-to-reply. How far the bubble may travel, and how far counts as intent. */
+const SWIPE_MAX = 84;
+const SWIPE_TRIGGER = 58;
+/* Below this the gesture hasn't committed to an axis yet, so the list can still
+   claim it as a vertical scroll. */
+const AXIS_SLOP = 10;
+
 function Ticks({ status }) {
   if (status === "sending") {
     return (
@@ -68,6 +75,10 @@ export default function MessageRow({
 }) {
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
+  const rowRef = useRef(null);
+  /** Live gesture state, kept in a ref so a drag doesn't re-render every frame. */
+  const swipeRef = useRef({ active: false, axisLocked: false, offset: 0 });
+  const swipedRef = useRef(false);
   const { openPhoto } = usePhotoViewer();
   const { addFromMessage, saving: savingSticker } = useStickers();
 
@@ -110,6 +121,85 @@ export default function MessageRow({
     timerRef.current = null;
   };
 
+  /* ------------------------- swipe to reply ---------------------------- */
+
+  const canSwipeReply =
+    Boolean(onReply) && !selectionMode && !message.pending && !message.failed;
+
+  const paint = (offset) => {
+    const node = rowRef.current;
+    if (!node) return;
+    node.style.setProperty("--swipe-x", `${offset}px`);
+    node.style.setProperty("--swipe", String(Math.min(1, offset / SWIPE_TRIGGER)));
+  };
+
+  const endSwipe = () => {
+    const node = rowRef.current;
+    swipeRef.current = { active: false, axisLocked: false, offset: 0 };
+    if (!node) return;
+    node.classList.remove("msg-row--swiping");
+    paint(0);
+  };
+
+  const handlePointerDown = (event) => {
+    startLongPress();
+    /* Cleared here rather than in the click handler: a long drag can end without
+       the browser firing a click at all, and a stale flag would then swallow the
+       next legitimate tap. */
+    swipedRef.current = false;
+
+    // A mouse gets the hover tools; the drag gesture is for touch and pen.
+    if (event.pointerType === "mouse" || !canSwipeReply) return;
+    swipeRef.current = {
+      active: true,
+      axisLocked: false,
+      offset: 0,
+      startX: event.clientX,
+      startY: event.clientY,
+    };
+  };
+
+  const handlePointerMove = (event) => {
+    const swipe = swipeRef.current;
+    if (!swipe.active) return;
+
+    const dx = event.clientX - swipe.startX;
+    const dy = event.clientY - swipe.startY;
+
+    if (!swipe.axisLocked) {
+      /* Let a vertical drag through untouched — the conversation has to stay
+         scrollable, and guessing wrong here makes the list feel stuck. */
+      if (Math.abs(dy) > AXIS_SLOP && Math.abs(dy) >= Math.abs(dx)) {
+        swipe.active = false;
+        return;
+      }
+      if (Math.abs(dx) < AXIS_SLOP) return;
+      swipe.axisLocked = true;
+      cancelLongPress();
+      rowRef.current?.classList.add("msg-row--swiping");
+    }
+
+    // Rightward only, with resistance so it can't be flung off screen.
+    const offset = Math.max(0, Math.min(dx * 0.75, SWIPE_MAX));
+    swipe.offset = offset;
+    paint(offset);
+  };
+
+  const handlePointerUp = () => {
+    cancelLongPress();
+    const swipe = swipeRef.current;
+
+    if (swipe.axisLocked) {
+      // Suppress the click this drag would otherwise end in.
+      swipedRef.current = true;
+      if (swipe.offset >= SWIPE_TRIGGER) {
+        onReply?.();
+        if (navigator.vibrate) navigator.vibrate(8);
+      }
+    }
+    endSwipe();
+  };
+
   return (
     <div
       className={[
@@ -118,6 +208,7 @@ export default function MessageRow({
         isGroupStart ? "msg-row--first" : "",
         isGroupMid ? "msg-row--mid" : "",
         selected ? "msg-row--selected" : "",
+        selectionMode ? "msg-row--selecting" : "",
         message.pending ? "msg-row--pending" : "",
         message.failed ? "msg-row--failed" : "",
         highlighted ? "msg-row--highlight" : "",
@@ -128,13 +219,25 @@ export default function MessageRow({
         event.preventDefault();
         onToggleSelect();
       }}
-      onPointerDown={startLongPress}
-      onPointerUp={cancelLongPress}
-      onPointerLeave={cancelLongPress}
-      onPointerCancel={cancelLongPress}
+      ref={rowRef}
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerLeave={() => {
+        cancelLongPress();
+        endSwipe();
+      }}
+      onPointerCancel={() => {
+        cancelLongPress();
+        endSwipe();
+      }}
       onClick={() => {
         if (longPressedRef.current) {
           longPressedRef.current = false;
+          return;
+        }
+        if (swipedRef.current) {
+          swipedRef.current = false;
           return;
         }
         if (selectionMode) onToggleSelect();
@@ -178,6 +281,15 @@ export default function MessageRow({
       )}
 
       <div className="msg-row__stack">
+        {/* Rides just outside the bubble's leading edge, so it reads as being
+            pulled out from under the message — and stays next to it whether the
+            bubble is on the left or the right. */}
+        {canSwipeReply && (
+          <span className="msg-row__swipe-hint" aria-hidden="true">
+            <Icon name="reply" size={15} />
+          </span>
+        )}
+
         {showSender && (
           <span
             className="msg-row__sender"
