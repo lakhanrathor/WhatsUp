@@ -12,6 +12,7 @@ const mongoose = require("mongoose");
 const { Server } = require("socket.io");
 
 const Message = require("./models/Message");
+const { mailerStatus } = require("./lib/mailer");
 const processScheduledMessages = require("./workers/scheduledMessageWorker");
 
 const authRoutes = require("./routes/authRoutes");
@@ -370,4 +371,13 @@ server.listen(PORT, () => {
   if (!hasBuild) {
     console.log("No client build found — run `npm run dev` or `npm run serve`.");
   }
+
+  /* Sign-up needs email, so say so at boot rather than letting the first user
+     discover it. */
+  const mail = mailerStatus();
+  console.log(
+    mail.ready
+      ? `Email verification ready (via ${mail.transport})`
+      : `WARNING: ${mail.problem}`
+  );
 });

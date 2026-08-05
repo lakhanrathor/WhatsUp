@@ -152,8 +152,16 @@ router.post("/request-code", async (req, res) => {
       resendIn: Math.round(RESEND_COOLDOWN_MS / 1000),
     });
   } catch (error) {
-    /* A rejected recipient is the user's problem to fix, not a server fault. */
-    console.error("Verification email failed:", error);
+    console.error("Verification email failed:", error.message);
+
+    /* Only blame the address when the address is actually what was rejected. */
+    if (error.configProblem) {
+      return res.status(503).json({
+        message:
+          "Email delivery isn't working on our side right now. Please try again shortly.",
+      });
+    }
+
     return res.status(502).json({
       message:
         "Couldn't send the code to that address. Check it's spelled correctly and try again.",

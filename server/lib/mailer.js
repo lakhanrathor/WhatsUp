@@ -10,7 +10,17 @@ const nodemailer = require("nodemailer");
  * is trying to sign up.
  */
 
-const REQUIRED = ["BREVO_SMTP_HOST", "BREVO_SMTP_PORT", "BREVO_SMTP_USER", "BREVO_SMTP_PASS"];
+const SMTP_REQUIRED = [
+  "BREVO_SMTP_HOST",
+  "BREVO_SMTP_PORT",
+  "BREVO_SMTP_USER",
+  "BREVO_SMTP_PASS",
+];
+
+const API_URL = "https://api.brevo.com/v3/smtp/email";
+const API_TIMEOUT_MS = 15000;
+
+const apiKey = () => String(process.env.BREVO_API_KEY || "").trim();
 
 const DNS_CACHE_MS = 5 * 60 * 1000;
 let resolved = null;
@@ -21,16 +31,32 @@ function fromAddress() {
   return raw || process.env.BREVO_SMTP_USER || "no-reply@localhost";
 }
 
-/** `{ ready, problem }` — `problem` names the exact missing configuration. */
+/** Splits `Name <a@b.c>` into the parts Brevo's API wants separately. */
+function parseFrom() {
+  const raw = fromAddress();
+  const match = raw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
+  if (match) return { name: match[1] || "WhatsUp", email: match[2].trim() };
+  return { name: "WhatsUp", email: raw };
+}
+
+/**
+ * `{ ready, problem, transport }` — `problem` names the exact missing
+ * configuration. Either transport alone is enough to send.
+ */
 function mailerStatus() {
-  const missing = REQUIRED.filter((key) => !String(process.env[key] || "").trim());
+  if (apiKey()) return { ready: true, problem: null, transport: "api" };
+
+  const missing = SMTP_REQUIRED.filter((key) => !String(process.env[key] || "").trim());
   if (missing.length) {
     return {
       ready: false,
-      problem: `Email delivery isn't configured on the server (missing ${missing.join(", ")}).`,
+      transport: null,
+      problem:
+        "Email delivery isn't configured on the server (set BREVO_API_KEY, or " +
+        `all of ${missing.join(", ")}).`,
     };
   }
-  return { ready: true, problem: null };
+  return { ready: true, problem: null, transport: "smtp" };
 }
 
 /**
@@ -137,19 +163,9 @@ function escapeHtml(value) {
   );
 }
 
-/**
- * Deliver a sign-up code. Throws with a readable message so the route can pass
- * it to the browser — a bounced address is something the user must see.
- */
-async function sendVerificationCode({ to, code, username, minutes }) {
-  const status = mailerStatus();
-  if (!status.ready) throw new Error(status.problem);
-
-  const transport = await createTransport();
-
-  await transport.sendMail({
-    from: fromAddress(),
-    to,
+/** The same message either transport sends. */
+function buildMessage({ code, username, minutes }) {
+  return {
     subject: `${code} is your WhatsUp verification code`,
     text:
       `${username ? `Hi ${username},` : "Hi,"}\n\n` +
@@ -157,7 +173,91 @@ async function sendVerificationCode({ to, code, username, minutes }) {
       `It expires in ${minutes} minutes and can only be used once.\n\n` +
       `If you didn't request it, you can ignore this email.\n`,
     html: otpHtml({ code, username, minutes }),
+  };
+}
+
+/**
+ * Preferred transport.
+ *
+ * Brevo's SMTP relay answers `250 queued` to everything — even a sender it will
+ * refuse to deliver for — so a failure there is invisible and the code just never
+ * arrives. The HTTP API rejects the same request outright with a reason, which is
+ * the difference between a user seeing "sender is not valid" and staring at an
+ * empty inbox.
+ */
+async function sendViaApi({ to, message }) {
+  const sender = parseFrom();
+
+  const response = await fetch(API_URL, {
+    method: "POST",
+    headers: {
+      "api-key": apiKey(),
+      "content-type": "application/json",
+      accept: "application/json",
+    },
+    body: JSON.stringify({
+      sender,
+      to: [{ email: to }],
+      subject: message.subject,
+      htmlContent: message.html,
+      textContent: message.text,
+    }),
+    signal: AbortSignal.timeout(API_TIMEOUT_MS),
   });
+
+  const raw = await response.text();
+  let payload = null;
+  try {
+    payload = raw ? JSON.parse(raw) : null;
+  } catch {
+    payload = raw;
+  }
+
+  if (!response.ok) {
+    const detail =
+      (payload && (payload.message || payload.code)) || raw || `HTTP ${response.status}`;
+    const error = new Error(`Brevo refused the message: ${detail}`);
+
+    /**
+     * A bad key, an unvalidated sender or a disabled account are our problems,
+     * not the visitor's — telling them to check their spelling would send them
+     * chasing a typo that isn't there.
+     */
+    error.configProblem =
+      response.status === 401 ||
+      response.status === 403 ||
+      /sender|api[- ]?key|unauthorized|permission|account/i.test(String(detail));
+
+    throw error;
+  }
+
+  return payload?.messageId || "sent";
+}
+
+async function sendViaSmtp({ to, message }) {
+  const transport = await createTransport();
+  const info = await transport.sendMail({ from: fromAddress(), to, ...message });
+  return info.messageId || "no id";
+}
+
+/**
+ * Deliver a sign-up code. Throws with a readable message so the route can pass
+ * it to the browser — a rejected address is something the user must see.
+ */
+async function sendVerificationCode({ to, code, username, minutes }) {
+  const status = mailerStatus();
+  if (!status.ready) throw new Error(status.problem);
+
+  const message = buildMessage({ code, username, minutes });
+
+  const id =
+    status.transport === "api"
+      ? await sendViaApi({ to, message })
+      : await sendViaSmtp({ to, message });
+
+  /* The id is the key to the message in Brevo's transactional log, which is
+     where the final outcome (delivered / blocked / bounced) shows up. */
+  console.log(`Verification code sent to ${to} via ${status.transport}: ${id}`);
 }
 
 module.exports = { mailerStatus, sendVerificationCode };
