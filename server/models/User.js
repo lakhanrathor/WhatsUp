@@ -48,6 +48,16 @@ new mongoose.Schema({
         default:0
     },
 
+    /**
+     * When this address was proved by an emailed code. Null on accounts created
+     * before verification existed — sign-in deliberately doesn't check it, so
+     * those accounts keep working.
+     */
+    emailVerifiedAt:{
+        type:Date,
+        default:null
+    },
+
     profilePic:{
     type:String,
     default:"/images/default-avatar.png"

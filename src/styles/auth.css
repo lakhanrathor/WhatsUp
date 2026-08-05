@@ -300,3 +300,75 @@
     font-size: var(--text-xl);
   }
 }
+
+/* ==========================================================================
+   Email verification code — six boxes that read as one field
+   ========================================================================== */
+
+.otp {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: var(--sp-2);
+}
+
+.otp__box {
+  width: 100%;
+  height: 54px;
+  padding: 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--text-xl);
+  font-weight: 600;
+  text-align: center;
+  transition:
+    border-color var(--dur-fast) var(--ease),
+    background-color var(--dur-fast) var(--ease),
+    box-shadow var(--dur-fast) var(--ease);
+}
+
+.otp__box:hover:not(:disabled) {
+  border-color: var(--border-2);
+}
+
+.otp__box:focus {
+  background: var(--surface);
+  border-color: var(--brand-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand-500) 18%, transparent);
+  outline: none;
+}
+
+.otp__box:disabled {
+  opacity: 0.6;
+}
+
+.otp--invalid .otp__box {
+  border-color: color-mix(in srgb, var(--danger-500) 55%, transparent);
+}
+
+.otp--invalid .otp__box:focus {
+  border-color: var(--danger-500);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger-500) 18%, transparent);
+}
+
+/* Resend / change-email pair under the verify button. */
+.auth__resend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+}
+
+@media (max-width: 420px) {
+  .otp {
+    gap: 6px;
+  }
+
+  .otp__box {
+    height: 48px;
+    font-size: var(--text-lg);
+  }
+}

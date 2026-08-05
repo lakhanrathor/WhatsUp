@@ -76,6 +76,13 @@ export const authApi = {
   login: (email, payload) => api.post("/auth/login", { email, ...payload }),
 
   signup: (payload) => api.post("/auth/signup", payload),
+
+  /* --- email ownership, proved before the account is created --- */
+  /** Emails a 6-digit code. Resolves with { expiresIn, resendIn } in seconds. */
+  requestEmailCode: (email, username) =>
+    api.post("/auth/request-code", { email, username }),
+  /** Trades a correct code for the short-lived token /signup demands. */
+  verifyEmailCode: (email, code) => api.post("/auth/verify-code", { email, code }),
   searchUsers: (query, opts) =>
     api.get(`/auth/search/${encodeURIComponent(query)}`, opts),
 

@@ -200,8 +200,12 @@ export function AuthProvider({ children }) {
     [establishKeys, buildLoginPayload]
   );
 
-  const signup = useCallback(async (username, email, password) => {
-    const payload = { username, email };
+  /**
+   * `verificationToken` comes from AuthContext's caller after the emailed code
+   * checked out; the server refuses to create an account without it.
+   */
+  const signup = useCallback(async (username, email, password, verificationToken) => {
+    const payload = { username, email, verificationToken };
 
     if (isCryptoAvailable()) {
       try {

@@ -4,8 +4,10 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
+const EmailVerification = require("../models/EmailVerification");
 const upload = require("../middleware/upload");
 const requireAuth = require("../middleware/auth");
+const { mailerStatus, sendVerificationCode } = require("../lib/mailer");
 
 const router = express.Router();
 
@@ -19,6 +21,191 @@ const isBase64 = (value, min = 16, max = 4096) =>
   value.length >= min &&
   value.length <= max &&
   /^[A-Za-z0-9+/]+={0,2}$/.test(value);
+
+/* =====================  email ownership verification  ==================== */
+
+const CODE_TTL_MS = 10 * 60 * 1000; // how long a code stays usable
+const RESEND_COOLDOWN_MS = 60 * 1000; // between two emails to one address
+const SEND_WINDOW_MS = 60 * 60 * 1000; // window the send cap applies over
+const MAX_SENDS_PER_WINDOW = 5;
+const MAX_ATTEMPTS = 5; // wrong guesses before the code dies
+const SIGNUP_TOKEN_TTL = "20m"; // time to finish signing up after verifying
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
+
+/** Six digits, uniformly distributed — `Math.random()` is not good enough here. */
+const newCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, "0");
+
+/**
+ * Proof that this browser controls this address, handed out by /verify-code and
+ * spent by /signup. Signed rather than stored so the code itself can be deleted
+ * the moment it's used.
+ */
+function issueSignupToken(email) {
+  return jwt.sign({ email, scope: "signup" }, process.env.JWT_SECRET, {
+    expiresIn: SIGNUP_TOKEN_TTL,
+  });
+}
+
+/** `null` when the token really does prove ownership of `email`. */
+function signupTokenProblem(token, email) {
+  if (!token) return "Verify your email address before creating the account.";
+  try {
+    const claims = jwt.verify(token, process.env.JWT_SECRET);
+    if (claims.scope !== "signup") return "That verification isn't valid for sign-up.";
+    if (normalizeEmail(claims.email) !== email) {
+      return "That verification was issued for a different email address.";
+    }
+    return null;
+  } catch (error) {
+    return error.name === "TokenExpiredError"
+      ? "Your verification expired. Request a new code."
+      : "That verification isn't valid. Request a new code.";
+  }
+}
+
+/**
+ * Step 1 of sign-up: email a code to the address the user typed.
+ *
+ * Rejects addresses that already have an account here rather than at /signup, so
+ * we don't spend a send (or the user's patience) on a doomed attempt.
+ */
+router.post("/request-code", async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const username = String(req.body?.username || "").trim();
+
+    if (!EMAIL_RE.test(email)) {
+      return res.status(400).json({ message: "Enter a valid email address." });
+    }
+
+    const status = mailerStatus();
+    if (!status.ready) return res.status(503).json({ message: status.problem });
+
+    if (await User.exists({ email })) {
+      return res
+        .status(409)
+        .json({ message: "An account with that email already exists." });
+    }
+
+    const existing = await EmailVerification.findOne({ email });
+
+    if (existing) {
+      const since = Date.now() - existing.lastSentAt.getTime();
+      if (since < RESEND_COOLDOWN_MS) {
+        const retryAfter = Math.ceil((RESEND_COOLDOWN_MS - since) / 1000);
+        return res.status(429).json({
+          message: `Wait ${retryAfter}s before asking for another code.`,
+          retryAfter,
+        });
+      }
+
+      const windowAge = Date.now() - existing.windowStartedAt.getTime();
+      if (windowAge < SEND_WINDOW_MS && existing.sends >= MAX_SENDS_PER_WINDOW) {
+        const retryAfter = Math.ceil((SEND_WINDOW_MS - windowAge) / 1000);
+        return res.status(429).json({
+          message: "Too many codes requested for this address. Try again later.",
+          retryAfter,
+        });
+      }
+    }
+
+    const code = newCode();
+    const codeHash = await bcrypt.hash(code, 10);
+    const now = new Date();
+    const freshWindow =
+      !existing || Date.now() - existing.windowStartedAt.getTime() >= SEND_WINDOW_MS;
+
+    /* Deliver first: a record claiming a code was sent, when it wasn't, would
+       lock the address out for the whole cooldown. */
+    await sendVerificationCode({
+      to: email,
+      code,
+      username,
+      minutes: Math.round(CODE_TTL_MS / 60000),
+    });
+
+    const fields = {
+      email,
+      username,
+      codeHash,
+      expiresAt: new Date(now.getTime() + CODE_TTL_MS),
+      purgeAt: new Date(now.getTime() + SEND_WINDOW_MS + CODE_TTL_MS),
+      attempts: 0,
+      lastSentAt: now,
+    };
+    if (freshWindow) {
+      fields.sends = 1;
+      fields.windowStartedAt = now;
+    }
+
+    await EmailVerification.findOneAndUpdate(
+      { email },
+      freshWindow ? { $set: fields } : { $set: fields, $inc: { sends: 1 } },
+      { upsert: true, setDefaultsOnInsert: true }
+    );
+
+    return res.json({
+      sent: true,
+      expiresIn: Math.round(CODE_TTL_MS / 1000),
+      resendIn: Math.round(RESEND_COOLDOWN_MS / 1000),
+    });
+  } catch (error) {
+    /* A rejected recipient is the user's problem to fix, not a server fault. */
+    console.error("Verification email failed:", error);
+    return res.status(502).json({
+      message:
+        "Couldn't send the code to that address. Check it's spelled correctly and try again.",
+    });
+  }
+});
+
+/** Step 2: exchange a correct code for a short-lived proof of ownership. */
+router.post("/verify-code", async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const code = String(req.body?.code || "").trim();
+
+    if (!email || !/^\d{6}$/.test(code)) {
+      return res.status(400).json({ message: "Enter the 6-digit code from your email." });
+    }
+
+    const record = await EmailVerification.findOne({ email });
+    if (!record || record.expiresAt.getTime() <= Date.now()) {
+      return res
+        .status(400)
+        .json({ message: "That code has expired. Request a new one.", expired: true });
+    }
+
+    if (record.attempts >= MAX_ATTEMPTS) {
+      return res.status(429).json({
+        message: "Too many incorrect attempts. Request a new code.",
+        expired: true,
+      });
+    }
+
+    if (!(await bcrypt.compare(code, record.codeHash))) {
+      record.attempts += 1;
+      await record.save();
+      const left = MAX_ATTEMPTS - record.attempts;
+      return res.status(400).json({
+        message: left
+          ? `That code isn't right. ${left} ${left === 1 ? "try" : "tries"} left.`
+          : "That code isn't right. Request a new code.",
+        attemptsLeft: left,
+        expired: left === 0,
+      });
+    }
+
+    /* Single use: the token below is now the only thing that counts. */
+    await EmailVerification.deleteOne({ _id: record._id });
+
+    return res.json({ verified: true, verificationToken: issueSignupToken(email) });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
 /* ======================  login credential handling  ===================== */
 
@@ -144,6 +331,7 @@ router.post("/signup", async (req, res) => {
       authSecret,
       authIterations,
       authVersion,
+      verificationToken,
     } = req.body;
 
     /* Modern clients send a derived auth secret and never the password itself;
@@ -170,7 +358,14 @@ router.post("/signup", async (req, res) => {
       }
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
+    const normalizedEmail = normalizeEmail(email);
+
+    /**
+     * Fails closed: no proof, no account. Checking here rather than only in the
+     * browser is the whole point — the address must be one a real code reached.
+     */
+    const unverified = signupTokenProblem(verificationToken, normalizedEmail);
+    if (unverified) return res.status(403).json({ message: unverified });
 
     const exists = await User.findOne({ email: normalizedEmail });
     if (exists) {
@@ -186,6 +381,7 @@ router.post("/signup", async (req, res) => {
       username: username.trim(),
       email: normalizedEmail,
       password: hashedPassword,
+      emailVerifiedAt: new Date(),
     });
 
     if (usingDerivedCredential) {
