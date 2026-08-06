@@ -7,7 +7,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { authApi } from "../lib/api";
+import { ApiError, authApi } from "../lib/api";
 import {
   createAuthCredential,
   createIdentity,
@@ -171,7 +171,17 @@ export function AuthProvider({ children }) {
 
       return { password, upgradeCredential: await createAuthCredential(password) };
     } catch (error) {
-      // Never let credential derivation stop someone signing in.
+      /**
+       * Only a server that positively says "legacy" justifies sending the raw
+       * password. If the salt lookup itself failed we must not guess: this
+       * account's stored credential is a hash of the *derived* secret, so a raw
+       * password can never match it, and the fallback turned a transient outage
+       * into a flat "That password is incorrect." Surface the real, retryable
+       * problem instead.
+       */
+      if (error instanceof ApiError && error.status !== 404) throw error;
+
+      // A genuine crypto failure in this browser — the raw password is all we have.
       console.warn("Falling back to password sign-in:", error.message);
       return { password };
     }

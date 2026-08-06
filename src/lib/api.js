@@ -13,7 +13,26 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, formData, signal } = {}) {
+/**
+ * Statuses worth trying again. All of them mean "not right now" rather than
+ * "no": the request either never reached the app or arrived while it wasn't
+ * ready, so it had no effect to duplicate.
+ *
+ * 500 is included only for requests explicitly marked `idempotent`. A hosted app
+ * waking from idle answers the first request or two with a 500 or a proxy error
+ * page — which is what made signing in need several attempts — but blindly
+ * retrying any 500 could send a message twice.
+ */
+const RETRY_STATUSES = new Set([0, 502, 503, 504]);
+/* Four tries over roughly three seconds. Long enough to cover a host waking from
+   idle; short enough that the user isn't left watching a spinner if it's really
+   down — at which point they get a sentence explaining it's worth retrying. */
+const RETRY_ATTEMPTS = 4;
+const RETRY_BASE_MS = 500;
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function attempt(path, { method, body, formData, signal }) {
   const init = { method, signal, headers: {} };
 
   const token = localStorage.getItem("whatsup:token");
@@ -45,13 +64,59 @@ async function request(path, { method = "GET", body, formData, signal } = {}) {
   }
 
   if (!response.ok) {
+    /* A hosted app that is restarting answers with its platform's HTML error
+       page, so there's no JSON message to show. "Request failed (500)" told the
+       user nothing and read like a bug in the app; say what it actually means. */
+    const stated =
+      payload && typeof payload === "object" ? payload.message || payload.error : null;
     const message =
-      (payload && (payload.message || payload.error)) ||
-      `Request failed (${response.status})`;
+      stated ||
+      (response.status >= 500
+        ? "The server isn't responding properly right now. Please try again in a moment."
+        : `Request failed (${response.status})`);
+
     throw new ApiError(message, response.status, payload);
   }
 
   return payload;
+}
+
+/**
+ * `idempotent: true` marks a request that can safely be repeated — a lookup, or
+ * something with no effect unless it succeeds. Those get retried through a
+ * server that is still starting up instead of surfacing a bare error the user has
+ * to clear by clicking again themselves.
+ */
+async function request(path, options = {}) {
+  const { idempotent = false, retries = idempotent ? RETRY_ATTEMPTS : 1 } = options;
+  const method = options.method || "GET";
+  const safe = idempotent || method === "GET";
+
+  let lastError;
+  for (let tryNumber = 1; tryNumber <= Math.max(1, retries); tryNumber += 1) {
+    try {
+      // eslint-disable-next-line no-await-in-loop
+      return await attempt(path, { ...options, method });
+    } catch (error) {
+      lastError = error;
+      if (error.name === "AbortError") throw error;
+
+      const retryable =
+        safe &&
+        (RETRY_STATUSES.has(error.status) ||
+          (idempotent && error.status === 500) ||
+          error.payload?.retryable === true);
+
+      if (!retryable || tryNumber === retries) throw error;
+
+      // Linear backoff, honouring Retry-After when the server sent one.
+      const hinted = Number(error.payload?.retryAfter) * 1000;
+      // eslint-disable-next-line no-await-in-loop
+      await sleep(Number.isFinite(hinted) && hinted > 0 ? Math.min(hinted, 3000) : RETRY_BASE_MS * tryNumber);
+    }
+  }
+
+  throw lastError;
 }
 
 const api = {
@@ -66,14 +131,16 @@ const api = {
 
 export const authApi = {
   /** Pre-auth: the salt the browser needs to derive its login credential. */
-  authSalt: (email) => api.post("/auth/salt", { email }),
+  authSalt: (email) => api.post("/auth/salt", { email }, { idempotent: true }),
 
   /**
    * `payload` carries either { authSecret } (password never leaves the browser)
    * or { password } for accounts that predate that scheme, optionally with an
    * `upgradeCredential` to migrate them.
    */
-  login: (email, payload) => api.post("/auth/login", { email, ...payload }),
+  /* Retryable: a rejected sign-in changes nothing, so repeating it is safe. */
+  login: (email, payload) =>
+    api.post("/auth/login", { email, ...payload }, { idempotent: true }),
 
   signup: (payload) => api.post("/auth/signup", payload),
 

@@ -55,6 +55,28 @@ export function senderColor(seed) {
 
 const pad = (n) => String(n).padStart(2, "0");
 
+/**
+ * Dates are written day-first throughout: 26/06/26, "26 Jun".
+ *
+ * These are composed by hand rather than left to `toLocaleDateString`. The order
+ * of the option keys has no effect on the output — the *locale* decides it — so
+ * `{ day: "2-digit", month: "2-digit" }` still rendered 06/26/26 for anyone whose
+ * browser was set to en-US. Building the string here makes the order the same for
+ * every visitor regardless of their locale, while the month *name* below is still
+ * localised.
+ */
+const shortMonth = (d) => d.toLocaleDateString([], { month: "short" });
+
+/** 26/06/26 */
+function numericDate(d) {
+  return `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${String(d.getFullYear()).slice(-2)}`;
+}
+
+/** "26 Jun", or "26 Jun 2025" when the year is worth stating. */
+function dayAndMonth(d, { withYear = false } = {}) {
+  return `${d.getDate()} ${shortMonth(d)}${withYear ? ` ${d.getFullYear()}` : ""}`;
+}
+
 export function formatClock(date) {
   const d = new Date(date);
   if (Number.isNaN(d.getTime())) return "";
@@ -77,7 +99,7 @@ function startOfDay(value) {
   return d;
 }
 
-/** "Today" / "Yesterday" / "Monday" / "12 Mar 2025" */
+/** "Today" / "Yesterday" / "Monday" / "12 Mar" / "12 Mar 2025" */
 export function dayLabel(date) {
   const target = startOfDay(date);
   const today = startOfDay(new Date());
@@ -88,14 +110,12 @@ export function dayLabel(date) {
   if (diffDays > 1 && diffDays < 7) {
     return target.toLocaleDateString([], { weekday: "long" });
   }
-  return target.toLocaleDateString([], {
-    day: "numeric",
-    month: "short",
-    year: target.getFullYear() === today.getFullYear() ? undefined : "numeric",
+  return dayAndMonth(target, {
+    withYear: target.getFullYear() !== today.getFullYear(),
   });
 }
 
-/** Compact stamp for chat-list rows: 09:24 / Yesterday / Mon / 12/03/25 */
+/** Compact stamp for chat-list rows: 09:24 / Yesterday / Mon / 12/03/25 (day-first) */
 export function listTimestamp(date) {
   if (!date) return "";
   const d = new Date(date);
@@ -108,7 +128,7 @@ export function listTimestamp(date) {
   if (diffDays === 0) return formatClock(d);
   if (diffDays === 1) return "Yesterday";
   if (diffDays < 7) return d.toLocaleDateString([], { weekday: "short" });
-  return d.toLocaleDateString([], { day: "2-digit", month: "2-digit", year: "2-digit" });
+  return numericDate(d);
 }
 
 /** Human-friendly "in 4 minutes" / "in 2 days" for scheduled messages. */
@@ -130,10 +150,7 @@ export function relativeFuture(date) {
 
 export function scheduleStamp(date) {
   const d = new Date(date);
-  return `${d.toLocaleDateString([], {
-    day: "numeric",
-    month: "short",
-  })} · ${formatClock(d)}`;
+  return `${dayAndMonth(d)} · ${formatClock(d)}`;
 }
 
 /** Local <input type="date"> / <input type="time"> values (never UTC-shifted). */

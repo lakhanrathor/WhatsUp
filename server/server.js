@@ -52,18 +52,52 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-/**
- * Without a database every request would otherwise sit in Mongoose's buffer
- * until it timed out, so a misconfigured deployment looks like a hang instead of
- * an error. Answer immediately and say what's wrong.
- */
-app.use("/api", (req, res, next) => {
-  const state = mongoose.connection.readyState;
-  // 1 = connected, 2 = connecting (a brief window at boot; let it buffer).
-  if (state === 1 || state === 2) return next();
+/** How long a request will wait for a connection that is still being made. */
+const DB_WAIT_MS = 3000;
 
+/** Resolves true as soon as Mongoose is connected, or false on timeout. */
+function waitForDatabase(ms) {
+  if (mongoose.connection.readyState === 1) return Promise.resolve(true);
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      mongoose.connection.off("connected", onConnected);
+      resolve(value);
+    };
+    const onConnected = () => finish(true);
+    const timer = setTimeout(() => finish(false), ms);
+
+    mongoose.connection.once("connected", onConnected);
+    // Guard against connecting between the check above and the listener.
+    if (mongoose.connection.readyState === 1) finish(true);
+  });
+}
+
+/**
+ * Nothing reaches a route without a live database.
+ *
+ * This used to wave `connecting` straight through on the theory that Mongoose's
+ * buffer would cover the gap. It doesn't: on a cold start the buffer fills, times
+ * out after five seconds and throws, so the visitor got a five-second hang
+ * followed by a 500 reading "Operation `users.findOne()` buffering timed out".
+ * Waiting for the connection turns the common case into a short pause, and the
+ * uncommon one into a 503 the client is allowed to retry.
+ */
+app.use("/api", async (req, res, next) => {
+  if (mongoose.connection.readyState === 1) return next();
+
+  if (mongoose.connection.readyState === 2 && (await waitForDatabase(DB_WAIT_MS))) {
+    return next();
+  }
+
+  res.set("Retry-After", "2");
   return res.status(503).json({
-    message: "The server can't reach its database right now. Please try again shortly.",
+    message: "The server is still waking up. Please try again in a moment.",
+    retryable: true,
   });
 });
 

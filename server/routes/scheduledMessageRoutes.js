@@ -9,12 +9,9 @@ const {
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
-const router = express.Router();
+const { fail } = require("../lib/respond");
 
-function fail(res, error) {
-  console.error(error);
-  return res.status(500).json({ error: error.message });
-}
+const router = express.Router();
 
 /* ---------------------------- schedule one ----------------------------- */
 

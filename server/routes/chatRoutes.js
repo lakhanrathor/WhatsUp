@@ -23,6 +23,8 @@ const {
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
+const { fail } = require("../lib/respond");
+
 const router = express.Router();
 
 /* ------------------------------ helpers -------------------------------- */
@@ -43,11 +45,6 @@ function withPopulate(query) {
 }
 
 const loadChat = (chatId) => withPopulate(Chat.findById(chatId));
-
-function fail(res, error) {
-  console.error(error);
-  return res.status(500).json({ error: error.message });
-}
 
 /** Can this member see this message? Mirrors the client-side rule. */
 function canSee(message, userId) {

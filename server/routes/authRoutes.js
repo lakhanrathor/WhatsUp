@@ -9,12 +9,9 @@ const upload = require("../middleware/upload");
 const requireAuth = require("../middleware/auth");
 const { mailerStatus, sendVerificationCode } = require("../lib/mailer");
 
-const router = express.Router();
+const { fail } = require("../lib/respond");
 
-function fail(res, error) {
-  console.error(error);
-  return res.status(500).json({ error: error.message });
-}
+const router = express.Router();
 
 const isBase64 = (value, min = 16, max = 4096) =>
   typeof value === "string" &&

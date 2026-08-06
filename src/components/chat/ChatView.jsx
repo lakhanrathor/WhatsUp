@@ -1,10 +1,15 @@
+import { useState } from "react";
 import ChatHeader from "./ChatHeader";
 import Composer from "./Composer";
 import EncryptionNotice from "./EncryptionNotice";
 import MessageList from "./MessageList";
 import Icon from "../ui/Icon";
+import ContextMenu from "../ui/ContextMenu";
+import { MenuItem, MenuLabel, MenuSeparator } from "../ui/Menu";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
+import { useDialog } from "../../context/DialogContext";
+import { chatDisplayName } from "../../lib/chat";
 import { encryptionStatusFor } from "../../lib/messageCrypto";
 
 const HIGHLIGHTS = [
@@ -81,7 +86,52 @@ export default function ChatView({
     retryMessage,
     discardMessage,
     setReplyTarget,
+    closeChat,
+    hideChats,
   } = useChat();
+  const dialog = useDialog();
+
+  /** Where the right-click menu is open, or null. */
+  const [contextAt, setContextAt] = useState(null);
+
+  /**
+   * Right-click inside the conversation offers to close it.
+   *
+   * Deliberately narrow about when it takes over: a right-click on a message
+   * still selects that message, and one inside the composer keeps the browser's
+   * own menu so copy and paste still work. Anywhere else — the backdrop, the
+   * header, the gaps between bubbles — is fair game.
+   */
+  const openContextMenu = (event) => {
+    const target = event.target;
+    if (
+      target.closest?.(".msg-row") ||
+      target.closest?.(".composer") ||
+      target.closest?.(".menu, .context-menu, .overlay")
+    ) {
+      return;
+    }
+    // Don't steal the menu from someone right-clicking selected text to copy it.
+    if (window.getSelection?.()?.toString()) return;
+
+    event.preventDefault();
+    setContextAt({ x: event.clientX, y: event.clientY });
+  };
+
+  const closeContextMenu = () => setContextAt(null);
+
+  const removeThisChat = async () => {
+    closeContextMenu();
+    const ok = await dialog.confirm({
+      title: "Remove this chat?",
+      message:
+        "It disappears from your list. It returns if someone sends a new message.",
+      confirmLabel: "Remove",
+      tone: "danger",
+      icon: "trash",
+    });
+    if (ok && activeChat) await hideChats([activeChat._id]);
+  };
 
   const hasConversation = Boolean(activeChat || draftPartner);
 
@@ -97,7 +147,52 @@ export default function ChatView({
   const encryption = encryptionStatusFor(activeChat, userId, getKeys());
 
   return (
-    <main className="app__main">
+    <main className="app__main" onContextMenu={openContextMenu}>
+      {contextAt && (
+        <ContextMenu x={contextAt.x} y={contextAt.y} onClose={closeContextMenu}>
+          <MenuLabel>
+            {activeChat ? chatDisplayName(activeChat, userId) : "Draft chat"}
+          </MenuLabel>
+          <MenuItem
+            icon="close"
+            onClick={() => {
+              closeContextMenu();
+              closeChat();
+            }}
+          >
+            Close chat
+          </MenuItem>
+          {isGroup && (
+            <MenuItem
+              icon="info"
+              onClick={() => {
+                closeContextMenu();
+                onOpenGroupInfo();
+              }}
+            >
+              Group info
+            </MenuItem>
+          )}
+          <MenuItem
+            icon="shieldLock"
+            onClick={() => {
+              closeContextMenu();
+              onOpenEncryptionInfo();
+            }}
+          >
+            Encryption
+          </MenuItem>
+          {activeChat && (
+            <>
+              <MenuSeparator />
+              <MenuItem icon="trash" danger onClick={removeThisChat}>
+                Remove chat
+              </MenuItem>
+            </>
+          )}
+        </ContextMenu>
+      )}
+
       <ChatHeader
         chat={activeChat}
         draftPartner={draftPartner}

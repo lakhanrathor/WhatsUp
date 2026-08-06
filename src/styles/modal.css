@@ -1047,3 +1047,25 @@ button.user-row:active {
   width: 58%;
   bottom: 12px;
 }
+
+/* ==========================================================================
+   Right-click menu (positioned at the pointer)
+   ========================================================================== */
+
+/**
+ * Shares the popover look of `.menu` but is placed in page coordinates by
+ * ContextMenu rather than being anchored to a parent, so it lives above
+ * everything except dialogs.
+ */
+.context-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 194px;
+  padding: 5px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border-2);
+  box-shadow: var(--shadow-lg);
+  animation: pop-in var(--dur-fast) var(--ease-spring);
+  transform-origin: top left;
+}

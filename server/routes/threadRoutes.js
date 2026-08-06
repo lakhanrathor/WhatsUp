@@ -9,15 +9,12 @@ const {
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
+const { fail } = require("../lib/respond");
+
 const router = express.Router();
 
 /** Participants travel with their public keys so replies can be sealed. */
 const PARTICIPANT_FIELDS = "username email profilePic publicKey";
-
-function fail(res, error) {
-  console.error(error);
-  return res.status(500).json({ error: error.message });
-}
 
 /* ---------------------------- create thread ---------------------------- */
 

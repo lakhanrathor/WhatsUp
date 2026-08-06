@@ -4,15 +4,12 @@ const Sticker = require("../models/Sticker");
 const requireAuth = require("../middleware/auth");
 const { validateAttachment } = require("../lib/envelope");
 
+const { fail } = require("../lib/respond");
+
 const router = express.Router();
 
 /** Keeps one account from filling storage with an unbounded collection. */
 const MAX_PER_USER = 60;
-
-function fail(res, error) {
-  console.error(error);
-  return res.status(500).json({ error: error.message });
-}
 
 /**
  * A user's own sticker collection.
