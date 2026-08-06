@@ -132,7 +132,11 @@ export default function ChatListItem({
         </span>
 
         <span className="chat-item__bottom">
-          <span className="chat-item__preview">
+          <span
+            className={`chat-item__preview ${
+              isRestricted(last) ? "chat-item__preview--restricted" : ""
+            }`}
+          >
             {isRestricted(last) && (
               <Icon
                 name="lock"

@@ -8,6 +8,7 @@ const path = require("path");
 const compression = require("compression");
 const cors = require("cors");
 const express = require("express");
+const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const { Server } = require("socket.io");
 
@@ -22,6 +23,7 @@ const scheduledMessageRoutes = require("./routes/scheduledMessageRoutes");
 const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
+const { registerCallHandlers } = require("./lib/calls");
 
 const app = express();
 const server = http.createServer(app);
@@ -299,19 +301,44 @@ function markOffline(userId) {
   return false;
 }
 
+/**
+ * Sockets prove who they are with the same token the REST API uses.
+ *
+ * `register` used to take the caller's word for it, which meant any client could
+ * join another user's room by emitting their id — seeing their delivery and read
+ * receipts, and forging typing notices as them. End-to-end encryption limited the
+ * damage for message *content*, but call signalling is plaintext by nature: an
+ * impostor could ring people as somebody else. The identity now comes from a
+ * verified token and the client cannot influence it.
+ */
+io.use((socket, next) => {
+  const token =
+    socket.handshake.auth?.token ||
+    socket.handshake.headers?.authorization?.replace(/^Bearer\s+/i, "");
+
+  if (!token) return next(new Error("unauthorised"));
+
+  try {
+    const claims = jwt.verify(token, process.env.JWT_SECRET);
+    socket.data.userId = String(claims.id);
+    return next();
+  } catch {
+    return next(new Error("unauthorised"));
+  }
+});
+
 io.on("connection", (socket) => {
-  let currentUserId = null;
+  /* Taken from the verified token, never from a client message. */
+  const currentUserId = socket.data.userId;
 
-  socket.on("register", (userId) => {
-    if (!userId) return;
+  socket.join(userRoom(currentUserId));
+  if (markOnline(currentUserId)) {
+    socket.broadcast.emit("presence:online", currentUserId);
+  }
+  socket.emit("presence:list", Array.from(onlineUsers.keys()));
 
-    currentUserId = String(userId);
-    socket.join(userRoom(currentUserId));
-
-    if (markOnline(currentUserId)) {
-      socket.broadcast.emit("presence:online", currentUserId);
-    }
-
+  /* Kept so older clients don't error; the id they send is ignored. */
+  socket.on("register", () => {
     socket.emit("presence:list", Array.from(onlineUsers.keys()));
   });
 
@@ -367,19 +394,20 @@ io.on("connection", (socket) => {
   });
 
   socket.on("message-read", async (data = {}) => {
-    if (!data.chatId || !data.userId) return;
+    if (!data.chatId) return;
     try {
+      // The reader is whoever this socket is, not whoever the payload claims.
       await Message.updateMany(
         {
           chatId: data.chatId,
-          senderId: { $ne: data.userId },
+          senderId: { $ne: currentUserId },
           status: { $ne: "read" },
         },
         { $set: { status: "read" } }
       );
       io.to(String(data.chatId)).emit("message-read", {
         chatId: String(data.chatId),
-        userId: String(data.userId),
+        userId: currentUserId,
       });
     } catch (error) {
       console.error("message-read failed:", error.message);
@@ -391,6 +419,9 @@ io.on("connection", (socket) => {
       socket.broadcast.emit("presence:offline", currentUserId);
     }
   });
+
+  /* Registered last so its own disconnect handler sees the updated presence map. */
+  registerCallHandlers(io, socket, onlineUsers);
 });
 
 /* --------------------- Scheduled message dispatcher --------------------- */

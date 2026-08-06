@@ -63,7 +63,7 @@ export const CATEGORIES = [
       ["😪", "sleepy tired"],
       ["🤤", "drool hungry"],
       ["😴", "sleeping zzz asleep"],
-      ["😷", "mask sick ill"],
+      ["😁", "mask sick ill"],
       ["🤒", "thermometer sick fever"],
       ["🤕", "bandage hurt injured"],
       ["🤢", "nauseated sick green"],
@@ -682,7 +682,7 @@ export const STICKERS = [
 /* ==========================  recents  =================================== */
 
 const RECENT_KEY = "whatsup:emoji-recent";
-const RECENT_LIMIT = 32;
+const RECENT_LIMIT = 10;
 
 export function recentEmoji() {
   try {

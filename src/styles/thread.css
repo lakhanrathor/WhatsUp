@@ -186,3 +186,89 @@
     margin: 0 var(--sp-3) var(--sp-3);
   }
 }
+
+/* ==========================================================================
+   Privacy shield
+   ==========================================================================
+   Covers the private thread when this window isn't the one being looked at.
+   A browser cannot block a screenshot — see usePrivacyShield for the full
+   caveat — so this is protection against accidental exposure: the Snip overlay
+   taking focus, sharing another window, walking away with the tab behind.
+   ========================================================================== */
+
+.thread-private {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/**
+ * Belt and braces. The cover above is opaque, but the content beneath is blurred
+ * and faded as well, so a partially-composited frame (mid-transition, or an
+ * imperfect capture) still gives nothing away.
+ */
+.thread-private[data-shielded="true"] > *:not(.thread-shield) {
+  filter: blur(18px) saturate(0.4);
+  opacity: 0.35;
+  pointer-events: none;
+  user-select: none;
+}
+
+.thread-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--sp-3);
+  padding: var(--sp-6);
+  text-align: center;
+  /* Fully opaque: "not visible at all" means not visible at all. */
+  background: var(--surface);
+}
+
+.thread-shield__icon {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--lock-500) 16%, transparent);
+  color: var(--lock-400);
+}
+
+.thread-shield__title {
+  font-size: var(--text-md);
+  font-weight: 650;
+  color: var(--text);
+}
+
+.thread-shield__text {
+  max-width: 30ch;
+  font-size: var(--text-xs);
+  line-height: 1.55;
+  color: var(--text-3);
+}
+
+/**
+ * A selectively-visible message is the very thing this feature protects, so the
+ * bubbles in the main conversation are covered too while the shield is up —
+ * otherwise a capture of the window would still expose them beside the panel.
+ */
+:root[data-shield="on"] .bubble--restricted {
+  filter: blur(12px) saturate(0.4);
+  user-select: none;
+}
+
+/**
+ * The chat list repeats a restricted message as its preview text, so a capture of
+ * the whole window would have exposed it there even with the panel covered.
+ * Found by looking at an actual screenshot rather than reasoning about it.
+ */
+:root[data-shield="on"] .chat-item__preview--restricted {
+  filter: blur(6px) saturate(0.4);
+  user-select: none;
+}

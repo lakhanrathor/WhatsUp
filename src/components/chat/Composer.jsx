@@ -12,6 +12,7 @@ import {
   fileExtension,
   formatBytes,
   MAX_ATTACHMENT_BYTES,
+  nameForPaste,
 } from "../../lib/attachments";
 
 export default function Composer({
@@ -100,6 +101,82 @@ export default function Composer({
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, []);
+
+  /* ------------------------------ pasting ------------------------------- */
+
+  /**
+   * Attach whatever was on the clipboard.
+   *
+   * `clipboardData.files` covers all the cases that matter with one API: a
+   * screenshot taken with Win+Shift+S, an image copied from a web page, and a
+   * real file copied in the file manager. Returns true when a file was taken, so
+   * the caller knows to swallow the event — otherwise the browser would also
+   * paste the image's filename or its HTML as text.
+   */
+  const attachFromClipboard = (clipboardData) => {
+    const files = Array.from(clipboardData?.files || []);
+    if (!files.length) return false;
+
+    const attached = attachFile(nameForPaste(files[0]));
+
+    if (attached) {
+      /* One attachment at a time, so say so rather than silently dropping the rest. */
+      if (files.length > 1) {
+        toast.info(
+          `Attached the first of ${files.length} files`,
+          "Send this one, then paste the next."
+        );
+      }
+      // Focus the box so a caption can be typed straight away.
+      inputRef.current?.focus();
+    }
+
+    /**
+     * Handled either way. Even when the file is refused — too large, say — the
+     * paste must still be swallowed, or the browser falls back to inserting the
+     * image's filename (or its source HTML) as text into the message.
+     */
+    return true;
+  };
+
+  const handlePaste = (event) => {
+    if (attachFromClipboard(event.clipboardData)) event.preventDefault();
+  };
+
+  /**
+   * Ctrl+V should work without having to click into the box first.
+   *
+   * Scoped carefully: it stands down whenever some other field has focus (the
+   * chat search, the emoji picker, a dialog), so pasting there still does the
+   * ordinary thing.
+   */
+  useEffect(() => {
+    if (!permission.allowed) return undefined;
+
+    const onPaste = (event) => {
+      const box = inputRef.current;
+      const focused = document.activeElement;
+
+      // The textarea's own onPaste already handles this case.
+      if (focused === box) return;
+
+      const inAnotherField =
+        focused &&
+        focused !== document.body &&
+        (focused.matches?.("input, textarea, select, [contenteditable]") ||
+          focused.closest?.("[contenteditable]"));
+      if (inAnotherField) return;
+
+      if (document.querySelector(".overlay, .emoji, .context-menu")) return;
+      if (document.documentElement.dataset.lightbox === "open") return;
+
+      if (attachFromClipboard(event.clipboardData)) event.preventDefault();
+    };
+
+    document.addEventListener("paste", onPaste);
+    return () => document.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permission.allowed, attachFile, toast]);
 
   const handleChange = (event) => {
     setText(event.target.value);
@@ -428,6 +505,7 @@ export default function Composer({
           }
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onPaste={handlePaste}
           onBlur={notifyStopTyping}
           aria-label="Message"
         />

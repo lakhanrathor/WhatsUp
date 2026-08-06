@@ -1,5 +1,6 @@
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
+import { CallProvider } from "./context/CallContext";
 import { ChatProvider } from "./context/ChatContext";
 import { DialogProvider } from "./context/DialogContext";
 import { PhotoViewerProvider } from "./context/PhotoViewerContext";
@@ -57,7 +58,9 @@ export default function App() {
                         <SocketProvider>
                           <StickerProvider>
                             <ChatProvider>
-                              <ChatApp />
+                              <CallProvider>
+                                <ChatApp />
+                              </CallProvider>
                             </ChatProvider>
                           </StickerProvider>
                         </SocketProvider>

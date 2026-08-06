@@ -1,4 +1,5 @@
 import { useState } from "react";
+import CallOverlay from "./CallOverlay";
 import ChatHeader from "./ChatHeader";
 import Composer from "./Composer";
 import EncryptionNotice from "./EncryptionNotice";
@@ -138,6 +139,8 @@ export default function ChatView({
   if (!hasConversation) {
     return (
       <main className="app__main">
+        {/* Mounted here too: a call can still be running with no chat open. */}
+        <CallOverlay />
         <WelcomePane onNewChat={onNewChat} onNewGroup={onNewGroup} />
       </main>
     );
@@ -148,6 +151,7 @@ export default function ChatView({
 
   return (
     <main className="app__main" onContextMenu={openContextMenu}>
+      <CallOverlay />
       {contextAt && (
         <ContextMenu x={contextAt.x} y={contextAt.y} onClose={closeContextMenu}>
           <MenuLabel>

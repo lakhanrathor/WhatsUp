@@ -77,6 +77,35 @@ export function checkFile(file) {
   return { ok: true };
 }
 
+/**
+ * Give a pasted file a name worth keeping.
+ *
+ * A screenshot from the clipboard arrives as a generic "image.png" (or with no
+ * name at all), which is a poor filename to download six months later. Anything
+ * the user actually named is left untouched.
+ */
+export function nameForPaste(file) {
+  const generic = !file.name || /^(image|screenshot)\.\w+$/i.test(file.name);
+  if (!generic) return file;
+
+  const stamp = new Date()
+    .toISOString()
+    .slice(0, 19)
+    .replace("T", "-")
+    .replace(/:/g, "");
+  const ext = (file.type.split("/")[1] || "png").replace("jpeg", "jpg");
+
+  try {
+    return new File([file], `pasted-${stamp}.${ext}`, {
+      type: file.type,
+      lastModified: file.lastModified,
+    });
+  } catch {
+    // Older engines without the File constructor: keep the original.
+    return file;
+  }
+}
+
 /** A file's extension, for the badge on a document row. */
 export function fileExtension(fileName) {
   const match = String(fileName || "").match(/\.([a-z0-9]{1,6})$/i);

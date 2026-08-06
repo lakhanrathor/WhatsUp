@@ -38,6 +38,10 @@ export function SocketProvider({ children }) {
       transports: ["websocket", "polling"],
       reconnectionDelay: 600,
       reconnectionDelayMax: 4000,
+      /* The server derives the account from this rather than trusting an id we
+         send after connecting. Read at connect time so a reconnect after a
+         re-login picks up the new token. */
+      auth: (cb) => cb({ token: localStorage.getItem("whatsup:token") }),
     });
 
     socketRef.current = instance;

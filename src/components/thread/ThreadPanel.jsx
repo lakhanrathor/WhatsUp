@@ -3,6 +3,7 @@ import ThreadParticipantsModal from "./ThreadParticipantsModal";
 import Icon from "../ui/Icon";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
+import usePrivacyShield from "../../hooks/usePrivacyShield";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
 
 export default function ThreadPanel() {
@@ -14,6 +15,13 @@ export default function ThreadPanel() {
 
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+
+  /**
+   * Covers the panel when the window isn't being looked at. See the hook for a
+   * blunt account of what this does and doesn't stop — a browser cannot block a
+   * screenshot, so this guards against accidental exposure only.
+   */
+  const shield = usePrivacyShield(Boolean(thread));
 
   const messages = thread?.messages || [];
   const parent = thread?.parentMessage;
@@ -71,6 +79,16 @@ export default function ThreadPanel() {
         <div className="panel-head__actions">
           <button
             type="button"
+            className={`icon-btn ${shield.manual ? "icon-btn--lock-active" : ""}`}
+            onClick={shield.toggleManual}
+            aria-label={shield.manual ? "Show private content" : "Hide private content"}
+            aria-pressed={shield.manual}
+            title={shield.manual ? "Show content" : "Hide content (before sharing your screen)"}
+          >
+            <Icon name={shield.manual ? "eyeOff" : "eye"} size={18} />
+          </button>
+          <button
+            type="button"
             className="icon-btn"
             onClick={() => setParticipantsOpen(true)}
             aria-label="View participants"
@@ -88,6 +106,35 @@ export default function ThreadPanel() {
           </button>
         </div>
       </header>
+
+      <div className="thread-private" data-shielded={shield.shielded ? "true" : "false"}>
+        {shield.shielded && (
+          <div className="thread-shield" role="status">
+            <span className="thread-shield__icon">
+              <Icon name="eyeOff" size={22} />
+            </span>
+            <span className="thread-shield__title">
+              {shield.reason === "captured"
+                ? "Screen capture detected"
+                : shield.reason === "manual"
+                  ? "Hidden"
+                  : "Hidden while you're away"}
+            </span>
+            <span className="thread-shield__text">
+              {shield.reason === "captured"
+                ? "This was already on screen when the capture happened — a browser can't prevent that. It stays covered until you show it again."
+                : shield.reason === "manual"
+                  ? "Safe to share your screen. Nobody watching sees this thread."
+                  : "This conversation is covered whenever this window isn't in front."}
+            </span>
+            {shield.reason !== "away" && (
+              <button type="button" className="btn btn--sm btn--secondary" onClick={shield.reveal}>
+                <Icon name="eye" size={14} />
+                Show
+              </button>
+            )}
+          </div>
+        )}
 
       {parent && (
         <div className="thread-context">
@@ -158,6 +205,8 @@ export default function ThreadPanel() {
             </div>
           );
         })}
+      </div>
+
       </div>
 
       <div className="thread-composer">

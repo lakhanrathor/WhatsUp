@@ -7,6 +7,7 @@ import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { canEncryptChat } from "../../lib/messageCrypto";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
+import { useCall } from "../../context/CallContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
@@ -32,6 +33,7 @@ export default function ChatHeader({
 }) {
   const { isOnline } = useSocket();
   const { openPhoto } = usePhotoViewer();
+  const { startCall, call } = useCall();
   const { getKeys } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
@@ -238,9 +240,21 @@ export default function ChatHeader({
         <button
           type="button"
           className="icon-btn"
-          onClick={() => toast.info("Voice calls aren't available yet", "Coming in a future release.")}
+          disabled={Boolean(call)}
+          onClick={() => {
+            /* Group calls need a media server; 1:1 is peer-to-peer. */
+            if (isGroup) {
+              toast.info(
+                "Group calls aren't available yet",
+                "Voice calls work in direct chats for now."
+              );
+              return;
+            }
+            if (!partner) return;
+            startCall(partner, chat ? chat._id : null);
+          }}
           aria-label="Voice call"
-          title="Voice call"
+          title={call ? "Already on a call" : "Voice call"}
         >
           <Icon name="phone" size={18} />
         </button>
