@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { App as NativeApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import Sidebar from "../components/sidebar/Sidebar";
 import ChatView from "../components/chat/ChatView";
 import ThreadPanel from "../components/thread/ThreadPanel";
@@ -17,6 +19,7 @@ import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
 import { useToast } from "../context/ToastContext";
 import { useIsMobile, useViewportHeight } from "../hooks";
+import { startPush } from "../lib/push";
 
 export default function ChatApp() {
   const { user } = useAuth();
@@ -30,10 +33,36 @@ export default function ChatApp() {
     draftPartner,
     closeChat,
     thread,
+    closeThread,
+    openChat,
     setComposerText,
     setScheduleDraft,
     composerText,
   } = useChat();
+
+  /* ---- Android app: push notifications; a tap opens that chat ---- */
+  const openChatRef = useRef(openChat);
+  openChatRef.current = openChat;
+
+  useEffect(() => {
+    let stop = () => {};
+    let cancelled = false;
+    startPush((data) => {
+      // Calls need nothing here: the server re-sends a ringing call as soon as we connect.
+      if ((data.type === "message" || data.type === "thread") && data.chatId) {
+        openChatRef.current({ _id: data.chatId });
+      }
+    })
+      .then((cleanup) => {
+        if (cancelled) cleanup();
+        else stop = cleanup;
+      })
+      .catch((error) => console.warn("Push setup failed", error));
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, [user?.id]);
 
   const [modal, setModal] = useState(null);
   const [pickerMode, setPickerMode] = useState("add");
@@ -67,6 +96,23 @@ export default function ChatApp() {
     }
     closeChat();
   }, [isMobile, closeChat]);
+
+  /* ---- Android app: hardware back closes the top-most layer, then minimizes ---- */
+  const backRef = useRef(null);
+  backRef.current = () => {
+    if (modal) setModal(null);
+    else if (thread) closeThread();
+    else if (chatOpen) requestCloseChat();
+    else NativeApp.minimizeApp(); // like WhatsApp: leave the app running, don't exit
+  };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    const listener = NativeApp.addListener("backButton", () => backRef.current());
+    return () => {
+      listener.then((handle) => handle.remove());
+    };
+  }, []);
 
   const closeModal = useCallback(() => setModal(null), []);
 

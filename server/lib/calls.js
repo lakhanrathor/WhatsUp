@@ -1,5 +1,6 @@
 const User = require("../models/User");
 const { userRoom } = require("./realtime");
+const { pushCall, hasPushTokens } = require("./push");
 
 /**
  * Signalling relay for 1:1 voice calls.
@@ -13,12 +14,20 @@ const { userRoom } = require("./realtime");
  * a client cannot ring somebody while pretending to be a third party.
  */
 
-/** callId -> { from, to, startedAt }. In memory: a call has no meaning after a restart. */
+/**
+ * callId -> { from, to, startedAt, incoming, ice, answered }. In memory: a call has
+ * no meaning after a restart. `incoming` (the offer) and `ice` (the caller's
+ * candidates) are kept until the call is answered, so a callee whose app was
+ * closed and woken by a push still gets everything when it connects.
+ */
 const active = new Map();
 
 /** Cap the SDP/candidate sizes we'll relay, so this can't be used as a firehose. */
 const MAX_SDP = 64 * 1024;
 const MAX_CANDIDATE = 4 * 1024;
+/** Matches the caller's ring timeout (RING_TIMEOUT_MS in CallContext.jsx). */
+const RING_MS = 45 * 1000;
+const MAX_BUFFERED_ICE = 40;
 
 const short = (value, limit) =>
   typeof value === "string" && value.length > 0 && value.length <= limit;
@@ -45,25 +54,42 @@ async function ring(io, socket, onlineUsers, payload = {}) {
   if (!to || !callId || !short(payload.sdp, MAX_SDP)) return;
   if (to === from) return; // calling yourself is never meaningful
 
-  /* Tell the caller immediately rather than letting them listen to silence. */
-  if (!onlineUsers.has(to)) {
+  /* Offline with no phone to wake: tell the caller now rather than let them listen to silence. */
+  const online = onlineUsers.has(to);
+  if (!online && !(await hasPushTokens(to))) {
     socket.emit("call:unavailable", { callId, reason: "offline" });
     return;
   }
 
-  active.set(callId, { from, to, startedAt: Date.now() });
-
   const who = await callerIdentity(from);
-
-  io.to(userRoom(to)).emit("call:incoming", {
+  const chatId = payload.chatId ? String(payload.chatId) : null;
+  const incoming = {
     callId,
     from,
     fromName: who.name,
     fromAvatar: who.avatar,
-    chatId: payload.chatId ? String(payload.chatId) : null,
+    chatId,
     sdp: payload.sdp,
     media: payload.media === "video" ? "video" : "audio",
-  });
+  };
+
+  active.set(callId, { from, to, startedAt: Date.now(), incoming, ice: [], answered: false });
+
+  if (online) io.to(userRoom(to)).emit("call:incoming", incoming);
+  // Ring their phone too, even if they're on the website right now.
+  // shortcut: the notification isn't withdrawn when the call is answered elsewhere; it expires with its 45s TTL.
+  pushCall(to, { callId, callerName: who.name, chatId });
+}
+
+/** A callee's app just connected (often because a call push woke it): hand over any call still ringing for them. */
+function redeliverRinging(socket) {
+  const userId = socket.data.userId;
+  const now = Date.now();
+  for (const call of active.values()) {
+    if (call.to !== userId || call.answered || !call.incoming) continue;
+    if (now - call.startedAt > RING_MS) continue;
+    socket.emit("call:incoming", { ...call.incoming, ice: call.ice });
+  }
 }
 
 /** Only the two people on a call may address each other about it. */
@@ -94,15 +120,35 @@ function relay(io, socket, event, payload = {}, { field, limit }) {
  * `onlineUsers` is the presence map, so we can fail fast for an absent callee.
  */
 function registerCallHandlers(io, socket, onlineUsers) {
+  redeliverRinging(socket);
+
   socket.on("call:offer", (payload) => ring(io, socket, onlineUsers, payload));
 
-  socket.on("call:answer", (payload = {}) =>
-    relay(io, socket, "call:answered", payload, { field: "sdp", limit: MAX_SDP })
-  );
+  socket.on("call:answer", (payload = {}) => {
+    const call = participantOf(payload.callId, socket.data.userId);
+    if (call) {
+      call.answered = true;
+      call.incoming = null; // the offer and buffered candidates are no longer needed
+      call.ice = [];
+    }
+    relay(io, socket, "call:answered", payload, { field: "sdp", limit: MAX_SDP });
+  });
 
-  socket.on("call:ice", (payload = {}) =>
-    relay(io, socket, "call:ice", payload, { field: "candidate", limit: MAX_CANDIDATE })
-  );
+  socket.on("call:ice", (payload = {}) => {
+    const call = participantOf(payload.callId, socket.data.userId);
+    /* Keep the caller's candidates until the callee answers: a callee woken by a push
+       connects after most were sent, and without them the call can't connect. */
+    if (
+      call &&
+      !call.answered &&
+      call.from === socket.data.userId &&
+      short(payload.candidate, MAX_CANDIDATE) &&
+      call.ice.length < MAX_BUFFERED_ICE
+    ) {
+      call.ice.push(payload.candidate);
+    }
+    relay(io, socket, "call:ice", payload, { field: "candidate", limit: MAX_CANDIDATE });
+  });
 
   /* Lets the caller show "Ringing…" only once the callee's device really has it. */
   socket.on("call:ringing", (payload = {}) => relay(io, socket, "call:ringing", payload, {}));

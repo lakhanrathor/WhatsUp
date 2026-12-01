@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "226624907813",
+    "project_id": "whatsup-149db",
+    "storage_bucket": "whatsup-149db.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:226624907813:android:bcc49c719a52aa63a66dcc",
+        "android_client_info": {
+          "package_name": "com.whatsup.app"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyACHPPus52pjkTh7n_3I1jFqU8gFdQLl28"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

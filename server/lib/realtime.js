@@ -6,6 +6,8 @@
  * That is what makes cross-chat toasts and live chat-list updates reliable.
  */
 
+const { pushMessage } = require("./push");
+
 const userRoom = (userId) => `user:${String(userId)}`;
 
 function idOf(value) {
@@ -148,6 +150,12 @@ function broadcastMessage(io, chat, message, sender) {
   const members = (chat.members || []).map(idOf);
   const uninformed = members.filter((id) => !audience.includes(id));
   emitToUsers(io, uninformed, "chat:refresh", { chatId: String(chat._id) });
+
+  // Wake recipients' phones. Only the audience, never the sender.
+  pushMessage(
+    audience.map(idOf).filter((id) => id !== base.senderId),
+    { chat, message, senderName: base.sender }
+  );
 }
 
 /** Tell members their chat metadata changed (name, members, permissions…). */

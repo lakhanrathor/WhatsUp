@@ -46,7 +46,7 @@ const CONNECT_TIMEOUT_MS = 25000;
  */
 export function CallProvider({ children }) {
   const { user } = useAuth();
-  const { socket, isOnline } = useSocket();
+  const { socket } = useSocket();
   const toast = useToast();
 
   const [call, setCall] = useState(null);
@@ -258,10 +258,8 @@ export function CallProvider({ children }) {
         );
         return;
       }
-      if (!isOnline(peerUserId)) {
-        toast.info(`${peerUser.username || "They"} is offline`, "Try again when they're online.");
-        return;
-      }
+      /* No "is offline" check here: the server can still ring their phone by push,
+         and answers call:unavailable when it can't. */
 
       const callId = `${myId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
@@ -303,7 +301,7 @@ export function CallProvider({ children }) {
         toast.error("Couldn't start the call", error.message);
       }
     },
-    [socket, myId, isOnline, toast, buildPeer, cleanup, finish]
+    [socket, myId, toast, buildPeer, cleanup, finish]
   );
 
   /* --------------------------- answering ------------------------------ */
@@ -375,6 +373,8 @@ export function CallProvider({ children }) {
     if (!socket || !myId) return undefined;
 
     const onIncoming = async (data) => {
+      /* The server re-sends a still-ringing call when we reconnect; it's not a second call. */
+      if (callRef.current?.callId === data.callId) return;
       /* Already busy: decline politely so the caller isn't left ringing. */
       if (callRef.current) {
         socket.emit("call:decline", { callId: data.callId, to: data.from, reason: "busy" });
@@ -399,6 +399,17 @@ export function CallProvider({ children }) {
         startedAt: null,
         hasRemote: false,
       });
+
+      /* Candidates the caller sent before we connected (we were woken by a push). */
+      pendingIceRef.current = [];
+      for (const raw of data.ice || []) {
+        try {
+          pendingIceRef.current.push(new RTCIceCandidate(JSON.parse(raw)));
+          gotRemoteIceRef.current = true;
+        } catch {
+          /* skip a malformed candidate */
+        }
+      }
 
       socket.emit("call:ringing", { callId: data.callId });
     };

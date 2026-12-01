@@ -159,6 +159,10 @@ export const authApi = {
   myKeys: () => api.get("/auth/keys/me"),
   publicKeyOf: (userId) => api.get(`/auth/keys/${userId}`),
 
+  /* --- push notifications (Android app) --- */
+  registerPush: (token) => api.post("/auth/push-token", { token }, { idempotent: true }),
+  unregisterPush: (token) => api.del("/auth/push-token", { token }),
+
   uploadProfilePic: (userId, file) => {
     const form = new FormData();
     form.append("profilePic", file);

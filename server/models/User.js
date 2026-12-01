@@ -116,6 +116,13 @@ new mongoose.Schema({
     keyCreatedAt:{
         type:Date,
         default:null
+    },
+
+    /** Firebase Cloud Messaging tokens, one per installed Android app. */
+    pushTokens:{
+        type:[String],
+        default:[],
+        select:false
     }
 
 });

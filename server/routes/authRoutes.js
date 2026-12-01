@@ -511,6 +511,44 @@ router.put("/keys", requireAuth, async (req, res) => {
   }
 });
 
+/* ---- Push tokens (Android app) ---- */
+
+const MAX_PUSH_TOKENS = 5; // devices per account; the oldest is dropped first
+const isPushToken = (value) => typeof value === "string" && value.length > 20 && value.length < 4096;
+
+router.post("/push-token", requireAuth, async (req, res) => {
+  const { token } = req.body || {};
+  if (!isPushToken(token)) return res.status(400).json({ message: "Invalid push token." });
+
+  try {
+    // A phone signed into a new account must stop receiving the old account's pushes.
+    await User.updateMany(
+      { _id: { $ne: req.userId }, pushTokens: token },
+      { $pull: { pushTokens: token } }
+    );
+    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token } });
+    await User.updateOne(
+      { _id: req.userId },
+      { $push: { pushTokens: { $each: [token], $slice: -MAX_PUSH_TOKENS } } }
+    );
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.delete("/push-token", requireAuth, async (req, res) => {
+  const { token } = req.body || {};
+  if (!isPushToken(token)) return res.status(400).json({ message: "Invalid push token." });
+
+  try {
+    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token } });
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 /** The caller's own bundle — lets a reloaded tab re-unlock with the password. */
 router.get("/keys/me", requireAuth, async (req, res) => {
   try {

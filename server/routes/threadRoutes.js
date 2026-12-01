@@ -3,6 +3,7 @@ const express = require("express");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
 const { emitToUsers } = require("../lib/realtime");
+const { pushThreadMessage } = require("../lib/push");
 const {
   applyEncryptedPayload,
   forRecipient,
@@ -10,6 +11,7 @@ const {
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
+const requireAuth = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -47,11 +49,11 @@ router.post("/create", async (req, res) => {
 
 /* ------------------------- send thread message ------------------------- */
 
-router.post("/send-message", async (req, res) => {
+router.post("/send-message", requireAuth, async (req, res) => {
   try {
     const {
       threadId,
-      senderId,
+      senderId: claimedSenderId,
       text,
       encrypted,
       ciphertext,
@@ -60,6 +62,12 @@ router.post("/send-message", async (req, res) => {
       envelopes,
       cryptoVersion,
     } = req.body;
+
+    /* The sender is whoever is signed in, never an id taken from the request body. */
+    const senderId = req.userId;
+    if (claimedSenderId && String(claimedSenderId) !== senderId) {
+      return res.status(403).json({ message: "You can only send messages as yourself." });
+    }
 
     if (!threadId || !senderId) {
       return res.status(400).json({ message: "threadId and senderId are required." });
@@ -111,6 +119,11 @@ router.post("/send-message", async (req, res) => {
       threadId: String(threadId),
       messageId: String(message._id),
     });
+
+    pushThreadMessage(
+      (thread.participants || []).map(String).filter((id) => id !== String(senderId)),
+      { thread, senderName: created.senderId?.username || "Someone" }
+    );
 
     return res.status(201).json(forRecipient(created, senderId));
   } catch (error) {

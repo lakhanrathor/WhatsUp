@@ -24,6 +24,7 @@ const {
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
+const requireAuth = require("../middleware/auth");
 
 const router = express.Router();
 
@@ -233,11 +234,11 @@ router.post("/upload-attachment", uploadSingleAttachment, async (req, res) => {
 
 /* ---------------------------- send message ----------------------------- */
 
-router.post("/send-message", async (req, res) => {
+router.post("/send-message", requireAuth, async (req, res) => {
   try {
     const {
       chatId,
-      senderId,
+      senderId: claimedSenderId,
       text,
       visibilityType,
       visibleTo,
@@ -250,6 +251,12 @@ router.post("/send-message", async (req, res) => {
       replyTo,
       forwarded,
     } = req.body;
+
+    /* The sender is whoever is signed in, never an id taken from the request body. */
+    const senderId = req.userId;
+    if (claimedSenderId && String(claimedSenderId) !== senderId) {
+      return res.status(403).json({ message: "You can only send messages as yourself." });
+    }
 
     if (!chatId || !senderId) {
       return res.status(400).json({ message: "chatId and senderId are required." });
