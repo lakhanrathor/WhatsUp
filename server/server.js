@@ -12,7 +12,10 @@ const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const { Server } = require("socket.io");
 
+const requireAuth = require("./middleware/auth");
+const Chat = require("./models/Chat");
 const Message = require("./models/Message");
+const Thread = require("./models/Thread");
 const { mailerStatus } = require("./lib/mailer");
 const processScheduledMessages = require("./workers/scheduledMessageWorker");
 
@@ -110,6 +113,24 @@ app.use("/api/chat", chatRoutes);
 app.use("/api/thread", threadRoutes);
 app.use("/api/scheduled", scheduledMessageRoutes);
 app.use("/api/stickers", stickerRoutes);
+
+/**
+ * TURN relay settings for calls. Served to signed-in users rather than built into
+ * the client, so the credential isn't in the public APK or website bundle and can
+ * be rotated in the host's environment without shipping a new app.
+ */
+app.get("/api/calls/ice-servers", requireAuth, (req, res) => {
+  const urls = (process.env.TURN_URLS || "")
+    .split(",")
+    .map((url) => url.trim().replace(/^"|"$/g, ""))
+    .filter(Boolean);
+  const { TURN_USERNAME: username, TURN_CREDENTIAL: credential } = process.env;
+
+  res.set("Cache-Control", "no-store");
+  return res.json({
+    iceServers: urls.length && username && credential ? [{ urls, username, credential }] : [],
+  });
+});
 
 /* --------------------- Built React app (production) --------------------- */
 
@@ -342,12 +363,37 @@ io.on("connection", (socket) => {
     socket.emit("presence:list", Array.from(onlineUsers.keys()));
   });
 
-  socket.on("join-chat", (chatId) => {
-    if (chatId) socket.join(String(chatId));
+  /* Chat rooms and chat events are for members only. Membership is checked once
+     per chat per connection and remembered. */
+  const memberChats = new Set();
+  const inChat = async (chatId) => {
+    if (!chatId) return false;
+    const key = String(chatId);
+    if (memberChats.has(key)) return true;
+    try {
+      if (await Chat.exists({ _id: key, members: currentUserId })) {
+        memberChats.add(key);
+        return true;
+      }
+    } catch {
+      /* malformed id */
+    }
+    return false;
+  };
+
+  socket.on("join-chat", async (chatId) => {
+    if (await inChat(chatId)) socket.join(String(chatId));
   });
 
-  socket.on("join-thread", (threadId) => {
-    if (threadId) socket.join(`thread:${String(threadId)}`);
+  socket.on("join-thread", async (threadId) => {
+    if (!threadId) return;
+    try {
+      if (await Thread.exists({ _id: threadId, participants: currentUserId })) {
+        socket.join(`thread:${String(threadId)}`);
+      }
+    } catch {
+      /* malformed id: ignore */
+    }
   });
 
   /**
@@ -357,18 +403,18 @@ io.on("connection", (socket) => {
    */
   socket.on("send-message", () => {});
 
-  socket.on("typing", (data = {}) => {
-    if (!data.chatId) return;
+  socket.on("typing", async (data = {}) => {
+    if (!(await inChat(data.chatId))) return;
     socket.to(String(data.chatId)).emit("user-typing", {
       chatId: String(data.chatId),
       username: data.username,
     });
   });
 
-  socket.on("stop-typing", (data = {}) => {
+  socket.on("stop-typing", async (data = {}) => {
     // Older clients sent a bare chatId string.
     const chatId = typeof data === "string" ? data : data.chatId;
-    if (!chatId) return;
+    if (!(await inChat(chatId))) return;
     socket.to(String(chatId)).emit("user-stop-typing", {
       chatId: String(chatId),
       username: typeof data === "object" ? data.username : undefined,
@@ -376,13 +422,14 @@ io.on("connection", (socket) => {
   });
 
   socket.on("message-delivered", async (data = {}) => {
-    if (!data.messageId) return;
+    if (!data.messageId || !(await inChat(data.chatId))) return;
     try {
-      await Message.updateOne(
-        { _id: data.messageId, status: "sent" },
+      // Only someone else's message, in a chat this socket was admitted to.
+      const result = await Message.updateOne(
+        { _id: data.messageId, chatId: data.chatId, senderId: { $ne: currentUserId }, status: "sent" },
         { $set: { status: "delivered" } }
       );
-      if (data.chatId) {
+      if (result.modifiedCount) {
         io.to(String(data.chatId)).emit("message-delivered", {
           chatId: String(data.chatId),
           messageId: String(data.messageId),
@@ -394,7 +441,7 @@ io.on("connection", (socket) => {
   });
 
   socket.on("message-read", async (data = {}) => {
-    if (!data.chatId) return;
+    if (!(await inChat(data.chatId))) return;
     try {
       // The reader is whoever this socket is, not whoever the payload claims.
       await Message.updateMany(

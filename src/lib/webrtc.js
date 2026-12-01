@@ -7,33 +7,43 @@
  * does not weaken the end-to-end guarantee.
  */
 
+import api from "./api";
+
 /**
  * STUN alone lets two peers find a direct path, which works on most home and
  * office networks. It CANNOT get through symmetric or carrier-grade NAT, common
  * on mobile data and some campus networks — those calls need a TURN relay.
  *
- * TURN is credential-based and costs bandwidth, so it's opt-in via environment:
- * set VITE_TURN_URL, VITE_TURN_USERNAME and VITE_TURN_CREDENTIAL and it is used
- * automatically. Without them calls still work, just not for everyone.
+ * The relay's credentials come from the server (/api/calls/ice-servers, signed-in
+ * users only) rather than the build, so they aren't in the public APK or bundle.
+ * Call loadIceServers() before creating a peer; if it fails, calls still try a
+ * direct connection.
  */
-export function iceServers() {
-  const servers = [
-    { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
-  ];
+const STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
+let relayServers = [];
+let loading = null;
 
-  const url = import.meta.env?.VITE_TURN_URL;
-  if (url) {
-    servers.push({
-      urls: url.split(",").map((entry) => entry.trim()).filter(Boolean),
-      username: import.meta.env?.VITE_TURN_USERNAME,
-      credential: import.meta.env?.VITE_TURN_CREDENTIAL,
-    });
+export function loadIceServers() {
+  if (relayServers.length) return Promise.resolve();
+  if (!loading) {
+    loading = api
+      .get("/calls/ice-servers", { retries: 1 })
+      .then((data) => {
+        relayServers = Array.isArray(data?.iceServers) ? data.iceServers : [];
+      })
+      .catch(() => {
+        /* direct connection only; retried before the next call */
+      })
+      .finally(() => {
+        loading = null;
+      });
   }
-
-  return servers;
+  return loading;
 }
 
-export const hasTurn = () => Boolean(import.meta.env?.VITE_TURN_URL);
+export const iceServers = () => [STUN, ...relayServers];
+
+export const hasTurn = () => relayServers.length > 0;
 
 /** Calls need a secure context, same as WebCrypto. */
 export function callsAvailable() {

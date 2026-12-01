@@ -1,5 +1,6 @@
 const express = require("express");
 
+const Chat = require("../models/Chat");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
 const { emitToUsers } = require("../lib/realtime");
@@ -18,11 +19,20 @@ const router = express.Router();
 /** Participants travel with their public keys so replies can be sealed. */
 const PARTICIPANT_FIELDS = "username email profilePic publicKey";
 
+/* Every thread route acts as the signed-in user (req.userId). */
+router.use(requireAuth);
+
+const isParticipant = (thread, userId) =>
+  (thread.participants || []).some((p) => String(p?._id || p) === userId);
+const notParticipant = (res) =>
+  res.status(403).json({ message: "This private discussion isn't yours." });
+
 /* ---------------------------- create thread ---------------------------- */
 
 router.post("/create", async (req, res) => {
   try {
-    const { parentMessage, parentChat, participants, creator } = req.body;
+    // `creator` from the client is the parent message's sender and isn't stored; ignored.
+    const { parentMessage, parentChat, participants } = req.body;
 
     /* One thread per parent message — reuse it if it already exists. */
     if (parentMessage) {
@@ -30,10 +40,24 @@ router.post("/create", async (req, res) => {
         "participants",
         PARTICIPANT_FIELDS
       );
-      if (existing) return res.json(existing);
+      if (existing) {
+        return isParticipant(existing, req.userId) ? res.json(existing) : notParticipant(res);
+      }
     }
 
-    const thread = new Thread({ parentMessage, parentChat, participants, creator });
+    // The creator must be in the thread and in the chat it branches from.
+    const people = (participants || []).map(String);
+    if (!people.includes(req.userId)) {
+      return res.status(400).json({ message: "You must be a participant." });
+    }
+    if (parentChat) {
+      const chat = await Chat.findById(parentChat).select("members").lean();
+      if (!chat || !(chat.members || []).some((id) => String(id) === req.userId)) {
+        return res.status(403).json({ message: "You're not part of this chat." });
+      }
+    }
+
+    const thread = new Thread({ parentMessage, parentChat, participants });
     await thread.save();
 
     const created = await Thread.findById(thread._id).populate(
@@ -49,7 +73,7 @@ router.post("/create", async (req, res) => {
 
 /* ------------------------- send thread message ------------------------- */
 
-router.post("/send-message", requireAuth, async (req, res) => {
+router.post("/send-message", async (req, res) => {
   try {
     const {
       threadId,
@@ -87,6 +111,7 @@ router.post("/send-message", requireAuth, async (req, res) => {
 
     const thread = await Thread.findById(threadId);
     if (!thread) return res.status(404).json({ message: "Thread not found" });
+    if (!isParticipant(thread, senderId)) return notParticipant(res);
 
     const message = new ThreadMessage({ threadId, senderId });
 
@@ -138,7 +163,8 @@ router.get("/message/:messageId", async (req, res) => {
     const thread = await Thread.findOne({
       parentMessage: req.params.messageId,
     }).populate("participants", PARTICIPANT_FIELDS);
-    return res.json(thread);
+    // Outsiders see "no thread", not who's in it.
+    return res.json(thread && isParticipant(thread, req.userId) ? thread : null);
   } catch (error) {
     return fail(res, error);
   }
@@ -148,7 +174,10 @@ router.get("/message/:messageId", async (req, res) => {
 
 router.get("/messages/:threadId", async (req, res) => {
   try {
-    const { userId } = req.query;
+    if (req.query.userId && String(req.query.userId) !== req.userId) {
+      return res.status(403).json({ message: "You can only act as yourself." });
+    }
+    const userId = req.userId;
 
     const thread = await Thread.findById(req.params.threadId)
       .populate("participants", PARTICIPANT_FIELDS)
@@ -161,6 +190,7 @@ router.get("/messages/:threadId", async (req, res) => {
       });
 
     if (!thread) return res.status(404).json({ message: "Thread not found" });
+    if (!isParticipant(thread, userId)) return notParticipant(res);
 
     const messages = await ThreadMessage.find({ threadId: req.params.threadId })
       .populate("senderId", "username profilePic")

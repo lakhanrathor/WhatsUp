@@ -12,6 +12,7 @@ import {
   createPeer,
   getMicrophone,
   hasTurn,
+  loadIceServers,
   stopStream,
 } from "../lib/webrtc";
 import { id } from "../lib/format";
@@ -274,7 +275,8 @@ export function CallProvider({ children }) {
       });
 
       try {
-        const stream = await getMicrophone();
+        // Relay settings load alongside the mic prompt, so this adds no wait.
+        const [stream] = await Promise.all([getMicrophone(), loadIceServers()]);
         localRef.current = stream;
 
         const peer = buildPeer(callId, peerUserId);
@@ -314,7 +316,8 @@ export function CallProvider({ children }) {
     setCall((c) => (c ? { ...c, status: "connecting" } : c));
 
     try {
-      const stream = await getMicrophone();
+      // Relay settings load alongside the mic prompt, so this adds no wait.
+      const [stream] = await Promise.all([getMicrophone(), loadIceServers()]);
       localRef.current = stream;
 
       const peer = buildPeer(current.callId, peerUserId);

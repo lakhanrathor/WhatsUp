@@ -28,6 +28,15 @@ const requireAuth = require("../middleware/auth");
 
 const router = express.Router();
 
+/* Every chat route acts as the signed-in user (req.userId), never as an id the
+   request claims. Client payloads still carry their own ids for compatibility;
+   one that names somebody else is refused. */
+router.use(requireAuth);
+
+const claimsOther = (req, claimed) =>
+  claimed !== undefined && claimed !== null && claimed !== "" && String(claimed) !== req.userId;
+const notYou = (res) => res.status(403).json({ message: "You can only act as yourself." });
+
 /* ------------------------------ helpers -------------------------------- */
 
 /** publicKey travels with members so senders can address envelopes to them. */
@@ -126,24 +135,6 @@ function removalCutoff(chat, userId) {
   return removed ? removed.removedAt : null;
 }
 
-/* ---------------------------- create chat ------------------------------ */
-
-router.post("/create-chat", async (req, res) => {
-  try {
-    const { type, name, members } = req.body;
-
-    const chat = new Chat({ type, name, members, activeMembers: members });
-    await chat.save();
-
-    const created = await loadChat(chat._id);
-    notifyChatChanged(req.app.get("io"), created);
-
-    return res.status(201).json(created);
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
 /* -------------------------- private (1:1) chat ------------------------- */
 
 router.post("/private-chat", async (req, res) => {
@@ -153,6 +144,8 @@ router.post("/private-chat", async (req, res) => {
     if (!user1 || !user2) {
       return res.status(400).json({ message: "Two users are required." });
     }
+    // You can only open a chat you're part of.
+    if (String(user1) !== req.userId && String(user2) !== req.userId) return notYou(res);
 
     const existing = await Chat.findOne({
       type: "private",
@@ -234,7 +227,7 @@ router.post("/upload-attachment", uploadSingleAttachment, async (req, res) => {
 
 /* ---------------------------- send message ----------------------------- */
 
-router.post("/send-message", requireAuth, async (req, res) => {
+router.post("/send-message", async (req, res) => {
   try {
     const {
       chatId,
@@ -283,6 +276,10 @@ router.post("/send-message", requireAuth, async (req, res) => {
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Chat not found" });
+
+    if (chat.type !== "group" && !(chat.members || []).some((id) => idOf(id) === senderId)) {
+      return res.status(403).json({ message: "You're not part of this chat." });
+    }
 
     if (chat.type === "group") {
       const isAdmin = idOf(chat.admin) === String(senderId);
@@ -396,22 +393,6 @@ router.post("/send-message", requireAuth, async (req, res) => {
 
 /* -------------------------- message status ----------------------------- */
 
-router.put("/message-status", async (req, res) => {
-  try {
-    const { messageId, status } = req.body;
-
-    const message = await Message.findByIdAndUpdate(
-      messageId,
-      { status },
-      { new: true }
-    ).populate("senderId", MEMBER_FIELDS);
-
-    return res.json(message);
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
 /* --------------------------- get messages ------------------------------ */
 
 /**
@@ -424,8 +405,9 @@ router.put("/message-status", async (req, res) => {
  */
 router.get("/messages/:chatId", async (req, res) => {
   try {
-    const { userId, before } = req.query;
-    if (!userId) return res.status(400).json({ message: "userId is required." });
+    const { userId: claimed, before } = req.query;
+    if (claimsOther(req, claimed)) return notYou(res);
+    const userId = req.userId;
 
     const pageSize = Math.min(
       Math.max(parseInt(req.query.limit, 10) || PAGE_SIZE, 1),
@@ -434,6 +416,10 @@ router.get("/messages/:chatId", async (req, res) => {
 
     const chat = await Chat.findById(req.params.chatId);
     if (!chat) return res.status(404).json({ message: "Chat not found" });
+    // `members` keeps everyone who ever joined; removedMembers' cutoff applies below.
+    if (!(chat.members || []).some((id) => idOf(id) === userId)) {
+      return res.status(403).json({ message: "You're not part of this chat." });
+    }
 
     const query = { chatId: req.params.chatId };
     if (before) {
@@ -464,22 +450,12 @@ router.get("/messages/:chatId", async (req, res) => {
   }
 });
 
-/* ----------------------------- all chats ------------------------------- */
-
-router.get("/all", async (req, res) => {
-  try {
-    const chats = await withPopulate(Chat.find()).sort({ updatedAt: -1 });
-    return res.json(chats);
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
 /* --------------------------- chats of a user --------------------------- */
 
 router.get("/user/:userId", async (req, res) => {
   try {
-    const { userId } = req.params;
+    if (claimsOther(req, req.params.userId)) return notYou(res);
+    const userId = req.userId;
 
     const chats = await withPopulate(
       Chat.find({
@@ -547,7 +523,9 @@ router.get("/user/:userId", async (req, res) => {
 
 router.put("/read/:chatId/:userId", async (req, res) => {
   try {
-    const { chatId, userId } = req.params;
+    const { chatId } = req.params;
+    if (claimsOther(req, req.params.userId)) return notYou(res);
+    const userId = req.userId;
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Chat not found" });
@@ -565,12 +543,13 @@ router.put("/read/:chatId/:userId", async (req, res) => {
 
 router.post("/group-chat", async (req, res) => {
   try {
-    const { name, members, admin } = req.body;
+    const { name, members, admin: claimedAdmin } = req.body;
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ message: "A group name is required." });
     }
-    if (!admin) return res.status(400).json({ message: "An admin is required." });
+    if (claimsOther(req, claimedAdmin)) return notYou(res);
+    const admin = req.userId; // the creator is the admin
 
     const uniqueMembers = Array.from(new Set([...(members || []), admin].map(String)));
 
@@ -606,14 +585,13 @@ router.post("/group-chat", async (req, res) => {
  */
 router.delete("/messages", async (req, res) => {
   try {
-    const { messageIds, userId, scope = "me" } = req.body;
+    const { messageIds, userId: claimed, scope = "me" } = req.body;
 
     if (!messageIds?.length) {
       return res.status(400).json({ message: "messageIds are required." });
     }
-    if (!userId) {
-      return res.status(400).json({ message: "userId is required." });
-    }
+    if (claimsOther(req, claimed)) return notYou(res);
+    const userId = req.userId;
     if (!["me", "everyone"].includes(scope)) {
       return res.status(400).json({ message: "scope must be 'me' or 'everyone'." });
     }
@@ -678,30 +656,16 @@ router.delete("/messages", async (req, res) => {
   }
 });
 
-/* ---------------------------- delete chats ----------------------------- */
-
-router.delete("/chats", async (req, res) => {
-  try {
-    const { chatIds } = req.body;
-
-    await Chat.deleteMany({ _id: { $in: chatIds } });
-    await Message.deleteMany({ chatId: { $in: chatIds } });
-    await purgeThreads({ chatIds });
-
-    return res.json({ success: true });
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
 /* ----------------------- hide chats (per user) ------------------------- */
 
 router.put("/hide-chats", async (req, res) => {
   try {
-    const { chatIds, userId } = req.body;
-    if (!chatIds?.length || !userId) {
-      return res.status(400).json({ message: "chatIds and userId are required." });
+    const { chatIds, userId: claimed } = req.body;
+    if (!chatIds?.length) {
+      return res.status(400).json({ message: "chatIds are required." });
     }
+    if (claimsOther(req, claimed)) return notYou(res);
+    const userId = req.userId;
 
     await Chat.updateMany(
       { _id: { $in: chatIds } },
@@ -718,33 +682,22 @@ router.put("/hide-chats", async (req, res) => {
   }
 });
 
-router.put("/hide-chat-for-user", async (req, res) => {
-  try {
-    const { chatId, userId } = req.body;
-
-    await Chat.updateOne({ _id: chatId }, { $addToSet: { hiddenFor: userId } });
-    await Message.updateMany({ chatId }, { $addToSet: { hiddenFor: userId } });
-
-    return res.json({ success: true });
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
 /* ---------------------------- rename group ----------------------------- */
 
 router.put("/rename-group", async (req, res) => {
   try {
-    const { chatId, name, adminId } = req.body;
+    const { chatId, name, adminId: claimed } = req.body;
 
     if (!name || !String(name).trim()) {
       return res.status(400).json({ message: "A group name is required." });
     }
+    if (claimsOther(req, claimed)) return notYou(res);
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (adminId && idOf(chat.admin) !== String(adminId)) {
+    // Previously skipped when no adminId was sent, letting anyone rename any group.
+    if (idOf(chat.admin) !== req.userId) {
       return res.status(403).json({ message: "Only the admin can rename this group." });
     }
 
@@ -764,17 +717,18 @@ router.put("/rename-group", async (req, res) => {
 
 router.put("/update-message-permission", async (req, res) => {
   try {
-    const { chatId, adminId, mode, members = [] } = req.body;
+    const { chatId, adminId: claimed, mode, members = [] } = req.body;
 
     const allowedModes = ["everyone", "admins", "only", "except"];
     if (!allowedModes.includes(mode)) {
       return res.status(400).json({ message: "Unknown permission mode." });
     }
+    if (claimsOther(req, claimed)) return notYou(res);
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== String(adminId)) {
+    if (idOf(chat.admin) !== req.userId) {
       return res
         .status(403)
         .json({ message: "Only the admin can change messaging permissions." });
@@ -798,12 +752,13 @@ router.put("/update-message-permission", async (req, res) => {
 
 router.put("/add-member", async (req, res) => {
   try {
-    const { chatId, memberId, adminId } = req.body;
+    const { chatId, memberId, adminId: claimed } = req.body;
+    if (claimsOther(req, claimed)) return notYou(res);
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== String(adminId)) {
+    if (idOf(chat.admin) !== req.userId) {
       return res.status(403).json({ message: "Only the admin can add members." });
     }
 
@@ -828,12 +783,13 @@ router.put("/add-member", async (req, res) => {
 
 router.put("/remove-member", async (req, res) => {
   try {
-    const { chatId, memberId, adminId } = req.body;
+    const { chatId, memberId, adminId: claimed } = req.body;
+    if (claimsOther(req, claimed)) return notYou(res);
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== String(adminId)) {
+    if (idOf(chat.admin) !== req.userId) {
       return res.status(403).json({ message: "Only the admin can remove members." });
     }
     if (idOf(chat.admin) === String(memberId)) {
@@ -865,7 +821,9 @@ router.put("/remove-member", async (req, res) => {
 
 router.put("/leave-group", async (req, res) => {
   try {
-    const { chatId, userId } = req.body;
+    const { chatId, userId: claimed } = req.body;
+    if (claimsOther(req, claimed)) return notYou(res);
+    const userId = req.userId;
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
@@ -912,14 +870,14 @@ router.put("/leave-group", async (req, res) => {
 router.delete("/group/:chatId", async (req, res) => {
   try {
     const { chatId } = req.params;
-    const { adminId } = req.body;
+    if (claimsOther(req, req.body?.adminId)) return notYou(res);
 
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
     if (chat.type !== "group") {
       return res.status(400).json({ message: "That isn't a group chat." });
     }
-    if (idOf(chat.admin) !== String(adminId)) {
+    if (idOf(chat.admin) !== req.userId) {
       return res.status(403).json({ message: "Only the admin can delete this group." });
     }
 

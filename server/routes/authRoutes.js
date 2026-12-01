@@ -585,16 +585,7 @@ router.get("/keys/:userId", requireAuth, async (req, res) => {
 
 /* ------------------------------- directory ------------------------------ */
 
-router.get("/users", async (req, res) => {
-  try {
-    const users = await User.find().select("_id username email profilePic publicKey");
-    return res.json(users);
-  } catch (error) {
-    return fail(res, error);
-  }
-});
-
-router.get("/search/:name", async (req, res) => {
+router.get("/search/:name", requireAuth, async (req, res) => {
   try {
     const term = String(req.params.name || "").trim();
     if (!term) return res.json([]);
@@ -614,13 +605,13 @@ router.get("/search/:name", async (req, res) => {
 
 /* --------------------------- profile picture ---------------------------- */
 
-router.post("/upload-profile", upload.single("profilePic"), async (req, res) => {
+// requireAuth runs before the upload, so anonymous requests never reach Cloudinary.
+router.post("/upload-profile", requireAuth, upload.single("profilePic"), async (req, res) => {
   try {
-    const { userId } = req.body;
-
-    if (!userId) {
-      return res.status(400).json({ success: false, message: "userId is required." });
+    if (req.body.userId && String(req.body.userId) !== req.userId) {
+      return res.status(403).json({ success: false, message: "You can only change your own photo." });
     }
+    const userId = req.userId;
     if (!req.file) {
       return res.status(400).json({ success: false, message: "No image received." });
     }

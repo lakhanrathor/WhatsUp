@@ -10,8 +10,14 @@ const {
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
+const requireAuth = require("../middleware/auth");
+const Chat = require("../models/Chat");
 
 const router = express.Router();
+
+/* Every route acts as the signed-in user; a scheduled message belongs to its sender alone. */
+router.use(requireAuth);
+const notYou = (res) => res.status(403).json({ message: "You can only act as yourself." });
 
 /* ---------------------------- schedule one ----------------------------- */
 
@@ -19,7 +25,7 @@ router.post("/schedule", async (req, res) => {
   try {
     const {
       chatId,
-      senderId,
+      senderId: claimedSenderId,
       text,
       visibilityType,
       visibleTo,
@@ -32,8 +38,16 @@ router.post("/schedule", async (req, res) => {
       cryptoVersion,
     } = req.body;
 
-    if (!chatId || !senderId || !scheduledFor) {
+    if (claimedSenderId && String(claimedSenderId) !== req.userId) return notYou(res);
+    const senderId = req.userId;
+
+    if (!chatId || !scheduledFor) {
       return res.status(400).json({ message: "Missing required fields." });
+    }
+
+    const chat = await Chat.findById(chatId).select("members").lean();
+    if (!chat || !(chat.members || []).some((id) => String(id) === senderId)) {
+      return res.status(403).json({ message: "You're not part of this chat." });
     }
 
     /* Sealed in the browser when queued, so nothing readable waits on the
@@ -97,6 +111,7 @@ router.post("/schedule", async (req, res) => {
 
 router.get("/:userId", async (req, res) => {
   try {
+    if (req.params.userId !== req.userId) return notYou(res);
     const messages = await ScheduledMessage.find({
       senderId: req.params.userId,
       status: "scheduled",
@@ -114,6 +129,7 @@ router.get("/:userId", async (req, res) => {
 
 router.get("/chat/:chatId/:userId", async (req, res) => {
   try {
+    if (req.params.userId !== req.userId) return notYou(res);
     const messages = await ScheduledMessage.find({
       chatId: req.params.chatId,
       senderId: req.params.userId,
@@ -158,6 +174,7 @@ router.put("/:id", async (req, res) => {
 
     const pending = await ScheduledMessage.findOne({
       _id: req.params.id,
+      senderId: req.userId, // only your own; someone else's reads as "not found"
       status: "scheduled",
     });
 
@@ -215,8 +232,8 @@ router.delete("/:id", async (req, res) => {
   try {
     // Cancelling (rather than hard-deleting) keeps a record and drops it from
     // every "scheduled" query, so it disappears from the UI either way.
-    const cancelled = await ScheduledMessage.findByIdAndUpdate(
-      req.params.id,
+    const cancelled = await ScheduledMessage.findOneAndUpdate(
+      { _id: req.params.id, senderId: req.userId },
       { status: "cancelled" },
       { new: true }
     );
