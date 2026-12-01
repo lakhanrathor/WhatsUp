@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { memo, useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import MessageAttachment from "./MessageAttachment";
@@ -54,7 +54,11 @@ function Ticks({ status }) {
   );
 }
 
-export default function MessageRow({
+/**
+ * Memoised: the list passes the parent's stable handlers and each row binds its
+ * own message, so selecting one message re-renders that row, not the whole chat.
+ */
+function MessageRow({
   message,
   chat,
   userId,
@@ -64,17 +68,26 @@ export default function MessageRow({
   isGroupMid,
   selected,
   selectionMode,
-  onToggleSelect,
-  onOpenThread,
-  onRetry,
-  onDiscard,
-  onReply,
-  onForward,
+  onToggleSelect: toggleById,
+  onOpenThread: openThreadFor,
+  onRetry: retryById,
+  onDiscard: discardById,
+  onReply: replyTo,
+  onForward: forwardMessage,
   onJumpToQuoted,
   highlighted,
 }) {
+  const onToggleSelect = () => toggleById(id(message));
+  const onOpenThread = () => openThreadFor(message);
+  const onRetry = retryById && (() => retryById(id(message)));
+  const onDiscard = discardById && (() => discardById(id(message)));
+  const onReply = replyTo && (() => replyTo(message));
+  const onForward = forwardMessage && (() => forwardMessage(message));
+
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
+  /** Touch or pen long-presses are handled by the timer, not by contextmenu. */
+  const pointerTypeRef = useRef("mouse");
   const rowRef = useRef(null);
   /** Live gesture state, kept in a ref so a drag doesn't re-render every frame. */
   const swipeRef = useRef({ active: false, axisLocked: false, offset: 0 });
@@ -142,6 +155,7 @@ export default function MessageRow({
   };
 
   const handlePointerDown = (event) => {
+    pointerTypeRef.current = event.pointerType || "mouse";
     startLongPress();
     /* Cleared here rather than in the click handler: a long drag can end without
        the browser firing a click at all, and a stale flag would then swallow the
@@ -217,6 +231,9 @@ export default function MessageRow({
         .join(" ")}
       onContextMenu={(event) => {
         event.preventDefault();
+        /* Android fires contextmenu on a long press too. The long-press timer has
+           already toggled the selection then, and toggling again here undid it. */
+        if (pointerTypeRef.current !== "mouse") return;
         onToggleSelect();
       }}
       ref={rowRef}
@@ -477,3 +494,5 @@ export default function MessageRow({
     </div>
   );
 }
+
+export default memo(MessageRow);

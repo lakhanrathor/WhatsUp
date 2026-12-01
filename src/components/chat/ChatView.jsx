@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import CallOverlay from "./CallOverlay";
 import ChatHeader from "./ChatHeader";
 import Composer from "./Composer";
@@ -72,6 +72,8 @@ export default function ChatView({
   onForwardMessages,
 }) {
   const { getKeys } = useAuth();
+  // Stable, so memoised message rows aren't re-rendered by a new function each time.
+  const forwardOne = useCallback((message) => onForwardMessages([message._id]), [onForwardMessages]);
   const {
     activeChat,
     draftPartner,
@@ -224,7 +226,7 @@ export default function ChatView({
         onRetry={retryMessage}
         onDiscard={discardMessage}
         onReply={setReplyTarget}
-        onForward={(message) => onForwardMessages([message._id])}
+        onForward={forwardOne}
         notice={
           activeChat ? (
             <EncryptionNotice

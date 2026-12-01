@@ -412,6 +412,18 @@
   user-select: text;
 }
 
+/* Touch screens: a long press selects the message (copy is in the selection bar),
+   so the system's own text selection mustn't start as well — the two fought,
+   and the native highlight/toolbar made the phone stall. */
+@media (hover: none) and (pointer: coarse) {
+  .msg-row,
+  .bubble {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+  }
+}
+
 .msg-row--in .bubble {
   background: var(--bubble-in);
   border: 1px solid var(--bubble-in-border);

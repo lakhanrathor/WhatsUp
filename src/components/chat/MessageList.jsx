@@ -212,12 +212,14 @@ export default function MessageList({
                 isGroupMid={sameSenderAsPrevious && Boolean(sameSenderAsNext)}
                 selected={selectedMessageIds.includes(id(message))}
                 selectionMode={selectionMode}
-                onToggleSelect={() => onToggleSelect(id(message))}
-                onOpenThread={() => onOpenThread(message)}
-                onRetry={() => onRetry?.(id(message))}
-                onDiscard={() => onDiscard?.(id(message))}
-                onReply={() => onReply?.(message)}
-                onForward={() => onForward?.(message)}
+                /* Stable handlers, bound to the message inside the row, so the
+                   memoised rows don't all re-render on every selection tap. */
+                onToggleSelect={onToggleSelect}
+                onOpenThread={onOpenThread}
+                onRetry={onRetry}
+                onDiscard={onDiscard}
+                onReply={onReply}
+                onForward={onForward}
                 onJumpToQuoted={jumpToQuoted}
                 highlighted={highlighted === id(message)}
               />

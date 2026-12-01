@@ -110,6 +110,26 @@ export default function ChatHeader({
    * own — you can remove someone else's message from your own view, but not
    * from theirs.
    */
+  /** Copy the selected messages' text, oldest first — the phone's way to copy. */
+  const copySelected = async () => {
+    const text = messages
+      .filter((message) => selectedMessageIds.includes(id(message)))
+      .filter((message) => !message.decryptError && message.text)
+      .map((message) => message.text)
+      .join("\n");
+    if (!text) {
+      toast.info("Nothing to copy", "The selected messages have no text.");
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      toast.success(selectionCount === 1 ? "Message copied" : "Messages copied");
+      clearMessageSelection();
+    } catch {
+      toast.error("Couldn't copy", "Your device didn't allow access to the clipboard.");
+    }
+  };
+
   const confirmDeleteMessages = async () => {
     const selected = messages.filter((message) =>
       selectedMessageIds.includes(id(message))
@@ -179,6 +199,15 @@ export default function ChatHeader({
           <span className="panel-head__sub">Tap more messages to add them</span>
         </div>
         <div className="panel-head__actions">
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={copySelected}
+            aria-label="Copy"
+            title="Copy"
+          >
+            <Icon name="copy" size={18} />
+          </button>
           <button
             type="button"
             className="btn btn--sm btn--secondary"
