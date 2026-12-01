@@ -4,6 +4,7 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
+const User = require("../models/User");
 const cloudinary = require("../config/cloudinary");
 const { uploadSingleAttachment } = require("../middleware/attachmentUpload");
 const {
@@ -274,7 +275,16 @@ router.post("/send-message", async (req, res) => {
         .json({ message: "A message needs either text or an attachment." });
     }
 
-    const chat = await Chat.findById(chatId);
+    /* Every database call crosses regions (server and DB aren't co-located), so
+       independent reads go out together: the chat, the sender's profile for the
+       response, and the quoted message for a reply. */
+    const [chat, senderDoc, quotedDoc] = await Promise.all([
+      Chat.findById(chatId),
+      User.findById(senderId).select(MEMBER_FIELDS),
+      replyTo
+        ? Message.findById(replyTo).populate("senderId", "username profilePic")
+        : null,
+    ]);
     if (!chat) return res.status(404).json({ message: "Chat not found" });
 
     if (chat.type !== "group" && !(chat.members || []).some((id) => idOf(id) === senderId)) {
@@ -325,9 +335,8 @@ router.post("/send-message", async (req, res) => {
     }
 
     /* A reply may only quote a message from the same conversation. */
-    let quoted = null;
+    const quoted = quotedDoc;
     if (replyTo) {
-      quoted = await Message.findById(replyTo).select("chatId");
       if (!quoted || String(quoted.chatId) !== String(chatId)) {
         return res
           .status(400)
@@ -360,8 +369,6 @@ router.post("/send-message", async (req, res) => {
 
     applyAttachment(message, req.body);
 
-    await message.save();
-
     /* Bump unread counts for everyone but the sender. */
     (chat.members || []).forEach((member) => {
       const memberId = idOf(member);
@@ -374,11 +381,14 @@ router.post("/send-message", async (req, res) => {
     chat.updatedAt = new Date();
     // A new message brings the conversation back for anyone who removed it.
     chat.hiddenFor = [];
-    await chat.save();
+    // The message's id exists before it's saved, so both writes go out together.
+    await Promise.all([message.save(), chat.save()]);
 
-    const created = await Message.findById(message._id)
-      .populate("senderId", MEMBER_FIELDS)
-      .populate(REPLY_POPULATE);
+    /* Fill in the sender and quote from the reads above instead of re-reading
+       the message we just wrote. */
+    message.senderId = senderDoc;
+    if (quoted) message.replyTo = quoted;
+    const created = message;
 
     /* `chat` already holds the member ids the fan-out needs, so there is no
        second populated read here — only the sender is populated, above. */

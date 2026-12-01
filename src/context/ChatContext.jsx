@@ -100,6 +100,8 @@ export function ChatProvider({ children }) {
   /** Mirror of `chats` so callbacks can read it without re-binding. */
   const chatsRef = useRef([]);
   const pendingSeqRef = useRef(0);
+  /** Tail of the outgoing-message queue, so sends reach the server in order. */
+  const sendChainRef = useRef(Promise.resolve());
   const typingTimersRef = useRef(new Map());
   const typingEmitRef = useRef(0);
   const threadIdRef = useRef(null);
@@ -651,6 +653,18 @@ export function ChatProvider({ children }) {
           setPendingAttachment(null);
         }
 
+        /* The bubble is on screen, so the next message can be written and sent
+           right away, like any messenger. Sends still reach the server one at a
+           time, in the order they were made. */
+        setSending(false);
+        const previousSend = sendChainRef.current;
+        let releaseSend;
+        sendChainRef.current = new Promise((resolve) => {
+          releaseSend = resolve;
+        });
+        await previousSend;
+        try {
+
         /**
          * Encrypt whenever every participant has a key — direct chats and
          * groups alike. Selective visibility is applied by sealing only for the
@@ -730,6 +744,9 @@ export function ChatProvider({ children }) {
         }
 
         return true;
+        } finally {
+          releaseSend();
+        }
       } catch (error) {
         toast.error("Message not sent", error.message);
         return false;

@@ -539,6 +539,10 @@ export default function Composer({
         <button
           type="button"
           className="composer__send"
+          /* Don't take focus from the text box: on phones that closes the
+             keyboard on every send and reopens it after, which looks like lag. */
+          onPointerDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => event.preventDefault()}
           onClick={submit}
           disabled={(!text.trim() && !pendingAttachment) || sending}
           aria-label={scheduleDraft?.when ? "Schedule message" : "Send message"}
