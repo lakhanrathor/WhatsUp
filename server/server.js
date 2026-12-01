@@ -134,6 +134,16 @@ app.get("/api/calls/ice-servers", requireAuth, (req, res) => {
 
 /* --------------------- Built React app (production) --------------------- */
 
+/* Set REDIRECT_SITE_TO on a retired deployment (e.g. https://whatsup-sg.onrender.com)
+   to send website visitors to the current one. The API keeps working here for
+   app installs that still point at this server. */
+const redirectSiteTo = (process.env.REDIRECT_SITE_TO || "").replace(/\/+$/, "");
+if (redirectSiteTo) {
+  app.get(/^(?!\/api\/|\/socket\.io\/).*/, (req, res) => {
+    res.redirect(301, redirectSiteTo + req.originalUrl);
+  });
+}
+
 const distPath = path.join(__dirname, "../dist");
 const hasBuild = fs.existsSync(path.join(distPath, "index.html"));
 
