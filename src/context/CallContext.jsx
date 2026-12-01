@@ -11,6 +11,7 @@ import {
   callsAvailable,
   createPeer,
   getMicrophone,
+  hasTurn,
   stopStream,
 } from "../lib/webrtc";
 import { id } from "../lib/format";
@@ -22,6 +23,16 @@ const CallContext = createContext(null);
 
 /** Give up if the other side never picks up. */
 const RING_TIMEOUT_MS = 45000;
+
+/**
+ * How long to allow for a media path to come up after both sides have agreed.
+ *
+ * Browsers are inconsistent about admitting defeat here: Chrome can sit in
+ * `connecting` for a minute or more, and if no remote candidates ever arrive it
+ * may never report `failed` at all. Without our own deadline that shows as a
+ * panel reading "Connecting…" forever, which tells the person nothing.
+ */
+const CONNECT_TIMEOUT_MS = 25000;
 
 /**
  * One 1:1 voice call at a time.
@@ -48,6 +59,10 @@ export function CallProvider({ children }) {
   /** Candidates that arrive before the remote description is set. */
   const pendingIceRef = useRef([]);
   const ringTimerRef = useRef(null);
+  const connectTimerRef = useRef(null);
+  /** Which candidate types we managed to gather, so a failure can be explained. */
+  const candidateTypesRef = useRef(new Set());
+  const gotRemoteIceRef = useRef(false);
   const callRef = useRef(null);
   callRef.current = call;
 
@@ -60,6 +75,12 @@ export function CallProvider({ children }) {
       window.clearTimeout(ringTimerRef.current);
       ringTimerRef.current = null;
     }
+    if (connectTimerRef.current) {
+      window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = null;
+    }
+    candidateTypesRef.current = new Set();
+    gotRemoteIceRef.current = false;
 
     try {
       peerRef.current?.close();
@@ -85,6 +106,50 @@ export function CallProvider({ children }) {
     [cleanup, toast]
   );
 
+  /**
+   * Why a call couldn't connect, phrased as something the person can act on.
+   *
+   * The tell is whether a `relay` candidate was ever gathered. Without one, two
+   * peers behind restrictive NAT — mobile data, most campus and office networks —
+   * have no path to each other however long they wait, and retrying won't help.
+   * Naming the relay is the difference between a fault and a mystery.
+   */
+  const failureReason = useCallback(() => {
+    const gathered = candidateTypesRef.current;
+    const title = "Couldn't connect the call";
+
+    if (!hasTurn() && !gathered.has("relay")) {
+      return {
+        title,
+        text: "You're on networks that can't reach each other directly. A relay (TURN) server is needed — set VITE_TURN_URL to enable one.",
+      };
+    }
+    if (!gathered.has("relay")) {
+      return { title, text: "The relay server didn't answer. Check the TURN address and credentials." };
+    }
+    if (!gotRemoteIceRef.current) {
+      return { title, text: "No network details arrived from the other side — they may have dropped off." };
+    }
+    return { title, text: "A media path couldn't be established between you two." };
+  }, []);
+
+  /**
+   * Armed once both sides have agreed on the call, so a stalled ICE negotiation
+   * ends with an explanation instead of hanging on "Connecting…".
+   */
+  const armConnectTimeout = useCallback(
+    (callId, peerUserId) => {
+      if (connectTimerRef.current) window.clearTimeout(connectTimerRef.current);
+      connectTimerRef.current = window.setTimeout(() => {
+        const current = callRef.current;
+        if (current?.callId !== callId || current.status === "active") return;
+        socket?.emit("call:hangup", { callId, to: peerUserId, reason: "ice-timeout" });
+        finish(failureReason());
+      }, CONNECT_TIMEOUT_MS);
+    },
+    [socket, finish, failureReason]
+  );
+
   /* ----------------------- peer construction -------------------------- */
 
   /**
@@ -102,6 +167,7 @@ export function CallProvider({ children }) {
 
       peer.onicecandidate = (event) => {
         if (!event.candidate) return;
+        if (event.candidate.type) candidateTypesRef.current.add(event.candidate.type);
         socket?.emit("call:ice", {
           callId,
           to: peerUserId,
@@ -116,28 +182,31 @@ export function CallProvider({ children }) {
         );
       };
 
+      /** The call is up: start the timer and stand down the connect deadline. */
+      const goLive = () => {
+        if (connectTimerRef.current) {
+          window.clearTimeout(connectTimerRef.current);
+          connectTimerRef.current = null;
+        }
+        setCall((current) =>
+          current && current.callId === callId && current.status !== "active"
+            ? { ...current, status: "active", startedAt: current.startedAt || Date.now() }
+            : current
+        );
+      };
+
       peer.onconnectionstatechange = () => {
         const state = peer.connectionState;
 
-        if (state === "connected") {
-          setCall((current) =>
-            current && current.callId === callId
-              ? { ...current, status: "active", startedAt: current.startedAt || Date.now() }
-              : current
-          );
-        }
+        if (state === "connected") goLive();
 
         /**
-         * "failed" means ICE found no usable path — the classic symptom of both
-         * peers being behind restrictive NAT with no TURN relay configured. Say
-         * that plainly rather than leaving a silent, connected-looking call.
+         * "failed" means ICE found no usable path. What that means for the person
+         * depends on which candidates we gathered, so let failureReason() decide
+         * rather than blaming TURN unconditionally.
          */
-        if (state === "failed") {
-          finish({
-            title: "Call failed",
-            text: "Couldn't find a route between you two. A TURN server is needed on restrictive networks.",
-          });
-        }
+        if (state === "failed") finish(failureReason());
+
         if (state === "disconnected" || state === "closed") {
           if (callRef.current?.callId === callId && callRef.current?.status === "active") {
             finish({ title: "Call ended", text: "The connection dropped." });
@@ -145,10 +214,21 @@ export function CallProvider({ children }) {
         }
       };
 
+      /**
+       * Fallback for browsers that don't drive `connectionState` reliably — iOS
+       * Safari in particular can reach `iceConnectionState: "connected"` while
+       * `connectionState` lags or stays "connecting", which would strand the call
+       * on the connecting screen until our deadline killed a working call.
+       */
+      peer.oniceconnectionstatechange = () => {
+        const state = peer.iceConnectionState;
+        if (state === "connected" || state === "completed") goLive();
+      };
+
       peerRef.current = peer;
       return peer;
     },
-    [socket, finish]
+    [socket, finish, failureReason]
   );
 
   const drainIce = useCallback(async (peer) => {
@@ -255,13 +335,15 @@ export function CallProvider({ children }) {
         to: peerUserId,
         sdp: JSON.stringify(peer.localDescription),
       });
+
+      armConnectTimeout(current.callId, peerUserId);
     } catch (error) {
       socket.emit("call:decline", { callId: current.callId, to: peerUserId });
       cleanup();
       setCall(null);
       toast.error("Couldn't answer", error.message);
     }
-  }, [socket, buildPeer, drainIce, cleanup, toast]);
+  }, [socket, buildPeer, drainIce, cleanup, toast, armConnectTimeout]);
 
   const declineCall = useCallback(() => {
     const current = callRef.current;
@@ -349,6 +431,7 @@ export function CallProvider({ children }) {
          * a callee whose timer was already running.
          */
         setCall((c) => (c && c.status !== "active" ? { ...c, status: "connecting" } : c));
+        armConnectTimeout(current.callId, id(current.peerUser));
       } catch (error) {
         finish({ title: "Call failed", text: error.message });
       }
@@ -364,6 +447,7 @@ export function CallProvider({ children }) {
       } catch {
         return;
       }
+      gotRemoteIceRef.current = true;
 
       const peer = peerRef.current;
       /* Candidates can arrive before the answer does; hold them until there is a
@@ -391,6 +475,17 @@ export function CallProvider({ children }) {
 
     const onHangup = (data) => {
       if (callRef.current?.callId !== data.callId) return;
+
+      /**
+       * Whoever's deadline expires first hangs up on the other. Reporting that as
+       * a plain "Call ended" would hide the actual fault from one of the two
+       * people — and it's a coin toss which one. Each side diagnoses from its own
+       * gathered candidates, which is the evidence it actually has.
+       */
+      if (data.reason === "ice-timeout") {
+        finish(failureReason());
+        return;
+      }
       finish({ title: "Call ended" });
     };
 
@@ -425,7 +520,7 @@ export function CallProvider({ children }) {
       socket.off("call:unavailable", onUnavailable);
       socket.off("call:taken", onTaken);
     };
-  }, [socket, myId, drainIce, finish]);
+  }, [socket, myId, drainIce, finish, armConnectTimeout, failureReason]);
 
   /* ----------------------------- timer -------------------------------- */
 

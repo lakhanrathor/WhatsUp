@@ -34,7 +34,8 @@ export function SocketProvider({ children }) {
     }
 
     // Vite proxies /socket.io (ws) to the API server in dev; same-origin in prod.
-    const instance = io({
+    // The Android build sets VITE_API_URL; undefined keeps the website same-origin.
+    const instance = io(import.meta.env.VITE_API_URL || undefined, {
       transports: ["websocket", "polling"],
       reconnectionDelay: 600,
       reconnectionDelayMax: 4000,

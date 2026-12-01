@@ -47,7 +47,8 @@ async function attempt(path, { method, body, formData, signal }) {
 
   let response;
   try {
-    response = await fetch(`/api${path}`, init);
+    // VITE_API_URL is set only for the Android build; the website stays same-origin.
+    response = await fetch(`${import.meta.env.VITE_API_URL || ""}/api${path}`, init);
   } catch (error) {
     if (error.name === "AbortError") throw error;
     throw new ApiError("Can't reach the server. Check your connection.", 0);

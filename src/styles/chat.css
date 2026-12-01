@@ -1640,7 +1640,7 @@
 .call--ring {
   right: 50%;
   bottom: auto;
-  top: var(--sp-6);
+  top: calc(var(--sp-6) + env(safe-area-inset-top, 0px));
   transform: translateX(50%);
   width: min(360px, calc(100vw - var(--sp-6)));
   border-color: color-mix(in srgb, var(--success-500) 45%, transparent);
@@ -1783,7 +1783,8 @@
   .call {
     right: var(--sp-2);
     left: var(--sp-2);
-    top: var(--sp-2);
+    /* Below the status bar in the Android app (edge-to-edge). */
+    top: calc(var(--sp-2) + env(safe-area-inset-top, 0px));
     bottom: auto;
     width: auto;
   }

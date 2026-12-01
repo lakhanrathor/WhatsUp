@@ -188,22 +188,30 @@ function buildMessage({ code, username, minutes }) {
 async function sendViaApi({ to, message }) {
   const sender = parseFrom();
 
-  const response = await fetch(API_URL, {
-    method: "POST",
-    headers: {
-      "api-key": apiKey(),
-      "content-type": "application/json",
-      accept: "application/json",
-    },
-    body: JSON.stringify({
-      sender,
-      to: [{ email: to }],
-      subject: message.subject,
-      htmlContent: message.html,
-      textContent: message.text,
-    }),
-    signal: AbortSignal.timeout(API_TIMEOUT_MS),
-  });
+  let response;
+  try {
+    response = await fetch(API_URL, {
+      method: "POST",
+      headers: {
+        "api-key": apiKey(),
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({
+        sender,
+        to: [{ email: to }],
+        subject: message.subject,
+        htmlContent: message.html,
+        textContent: message.text,
+      }),
+      signal: AbortSignal.timeout(API_TIMEOUT_MS),
+    });
+  } catch (cause) {
+    const error = new Error(`Couldn't reach Brevo's API: ${cause.message}`);
+    error.configProblem = true;
+    error.tryOtherTransport = true;
+    throw error;
+  }
 
   const raw = await response.text();
   let payload = null;
@@ -228,6 +236,21 @@ async function sendViaApi({ to, message }) {
       response.status === 403 ||
       /sender|api[- ]?key|unauthorized|permission|account/i.test(String(detail));
 
+    /**
+     * Separates "this key can't talk to Brevo" from "Brevo read the message and
+     * refused it". Only the first is worth re-trying over SMTP, which
+     * authenticates with its own credentials and is not covered by the API key's
+     * authorised-IP list — the usual way this breaks on a home connection, where
+     * the ISP hands out a new address and every API call starts coming back 401.
+     * A rejected sender or recipient must still surface, not be laundered
+     * through a relay that answers "queued" to everything.
+     */
+    error.tryOtherTransport =
+      response.status === 401 ||
+      response.status === 403 ||
+      response.status === 429 ||
+      response.status >= 500;
+
     throw error;
   }
 
@@ -250,14 +273,31 @@ async function sendVerificationCode({ to, code, username, minutes }) {
 
   const message = buildMessage({ code, username, minutes });
 
-  const id =
-    status.transport === "api"
-      ? await sendViaApi({ to, message })
-      : await sendViaSmtp({ to, message });
+  let transport = status.transport;
+  let id;
+
+  if (transport === "api") {
+    try {
+      id = await sendViaApi({ to, message });
+    } catch (error) {
+      const smtpConfigured = SMTP_REQUIRED.every((key) =>
+        String(process.env[key] || "").trim()
+      );
+      if (!error.tryOtherTransport || !smtpConfigured) throw error;
+
+      /* Loud on purpose: the API is the transport that reports real delivery
+         outcomes, so running on the fallback is a state worth noticing. */
+      console.warn(`Brevo API unusable (${error.message}) — falling back to SMTP.`);
+      transport = "smtp";
+      id = await sendViaSmtp({ to, message });
+    }
+  } else {
+    id = await sendViaSmtp({ to, message });
+  }
 
   /* The id is the key to the message in Brevo's transactional log, which is
      where the final outcome (delivered / blocked / bounced) shows up. */
-  console.log(`Verification code sent to ${to} via ${status.transport}: ${id}`);
+  console.log(`Verification code sent to ${to} via ${transport}: ${id}`);
 }
 
 module.exports = { mailerStatus, sendVerificationCode };

@@ -210,8 +210,17 @@
 
 /* Notch / home-bar safe areas */
 @supports (padding: env(safe-area-inset-bottom)) {
+  /* Android draws the app under the status bar (edge-to-edge); 0 on desktop browsers. */
+  .app,
+  .auth,
+  .app__thread {
+    padding-top: env(safe-area-inset-top);
+  }
+
   @media (max-width: 860px) {
-    .app {
+    /* .app__thread overlays .app (inset: 0), so it needs its own insets. */
+    .app,
+    .app__thread {
       padding-bottom: env(safe-area-inset-bottom);
     }
   }
