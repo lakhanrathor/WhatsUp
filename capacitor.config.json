@@ -1,5 +1,9 @@
 {
   "appId": "com.whatsup.app",
   "appName": "WhatsUp",
-  "webDir": "dist"
+  "webDir": "dist",
+  "server": {
+    "url": "https://whatsup-sg.onrender.com",
+    "errorPath": "offline.html"
+  }
 }

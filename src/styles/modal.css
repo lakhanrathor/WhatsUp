@@ -832,6 +832,8 @@ button.user-row:active {
   align-items: center;
   gap: var(--sp-3);
   padding: var(--sp-3) var(--sp-4);
+  /* In the Android app the top of the screen is the status bar, which swallows taps. */
+  padding-top: calc(var(--sp-3) + env(safe-area-inset-top, 0px));
   background: linear-gradient(to bottom, rgba(0, 0, 0, 0.55), transparent);
 }
 

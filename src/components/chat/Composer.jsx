@@ -257,6 +257,15 @@ export default function Composer({
     if (stopTimerRef.current) window.clearTimeout(stopTimerRef.current);
     notifyStopTyping();
 
+    /* The keyboard still holds the last word as "being typed"; clearing the box
+       doesn't tell it, so it would put that word back on the next keypress.
+       Blurring commits the word; refocusing in the same tick keeps the keyboard up. */
+    const box = inputRef.current;
+    if (box && document.activeElement === box) {
+      box.blur();
+      box.focus();
+    }
+
     // sendMessage clears the shared draft (and the staged file) on success.
     const ok = await sendMessage(text);
     if (ok) inputRef.current?.focus();

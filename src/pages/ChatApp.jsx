@@ -17,13 +17,17 @@ import ScheduledListModal from "../components/modals/ScheduledListModal";
 import SettingsModal from "../components/modals/SettingsModal";
 import { useAuth } from "../context/AuthContext";
 import { useChat } from "../context/ChatContext";
+import { usePhotoViewer } from "../context/PhotoViewerContext";
 import { useToast } from "../context/ToastContext";
 import { useIsMobile, useViewportHeight } from "../hooks";
 import { startPush } from "../lib/push";
+import { checkForAppUpdate, snoozeAppUpdate } from "../lib/appUpdate";
+import { useDialog } from "../context/DialogContext";
 
 export default function ChatApp() {
   const { user } = useAuth();
   const toast = useToast();
+  const { closePhoto } = usePhotoViewer();
   const isMobile = useIsMobile();
   useViewportHeight();
 
@@ -64,6 +68,31 @@ export default function ChatApp() {
     };
   }, [user?.id]);
 
+  /* ---- Android app: offer a newer APK (rare: only native-shell changes need one) ---- */
+  const dialog = useDialog();
+  useEffect(() => {
+    let cancelled = false;
+    checkForAppUpdate()
+      .then(async (update) => {
+        if (!update || cancelled) return;
+        const ok = await dialog.confirm({
+          title: `Update available: WhatsUp ${update.version}`,
+          message: "A new version of the app is ready. It installs over this one; you stay signed in.",
+          confirmLabel: "Update",
+          cancelLabel: "Later",
+        });
+        // An external link: the app hands it to the browser, which downloads the APK.
+        if (ok) window.location.href = update.url;
+        else snoozeAppUpdate();
+      })
+      .catch(() => {
+        /* no prompt this time */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [dialog]);
+
   const [modal, setModal] = useState(null);
   const [pickerMode, setPickerMode] = useState("add");
   /** Messages queued for the forward picker. */
@@ -100,7 +129,9 @@ export default function ChatApp() {
   /* ---- Android app: hardware back closes the top-most layer, then minimizes ---- */
   const backRef = useRef(null);
   backRef.current = () => {
-    if (modal) setModal(null);
+    // The photo viewer sits above everything (it flags itself on <html> while open).
+    if (document.documentElement.dataset.lightbox === "open") closePhoto();
+    else if (modal) setModal(null);
     else if (thread) closeThread();
     else if (chatOpen) requestCloseChat();
     else NativeApp.minimizeApp(); // like WhatsApp: leave the app running, don't exit

@@ -115,6 +115,36 @@ app.use("/api/scheduled", scheduledMessageRoutes);
 app.use("/api/stickers", stickerRoutes);
 
 /**
+ * Newest Android app release, for the in-app "Update available" prompt.
+ * Read from GitHub releases and cached, so publishing a release is all it takes.
+ * Set APP_UPDATE_PROMPT=off on the host to silence the prompt everywhere.
+ */
+const RELEASES_URL = "https://api.github.com/repos/lakhanrathor/WhatsUp/releases/latest";
+let latestRelease = { at: 0, value: null };
+
+app.get("/api/app/latest", async (req, res) => {
+  if (process.env.APP_UPDATE_PROMPT === "off") return res.json({ version: null });
+
+  if (Date.now() - latestRelease.at > 15 * 60 * 1000) {
+    try {
+      const response = await fetch(RELEASES_URL, {
+        headers: { Accept: "application/vnd.github+json", "User-Agent": "whatsup-server" },
+        signal: AbortSignal.timeout(5000),
+      });
+      const release = response.ok ? await response.json() : null;
+      const apk = release?.assets?.find((asset) => asset.name.endsWith(".apk"));
+      latestRelease = {
+        at: Date.now(),
+        value: apk ? { version: String(release.tag_name).replace(/^v/, ""), url: apk.browser_download_url } : null,
+      };
+    } catch {
+      /* keep the previous answer; GitHub being slow must not break app start */
+    }
+  }
+  return res.json(latestRelease.value || { version: null });
+});
+
+/**
  * TURN relay settings for calls. Served to signed-in users rather than built into
  * the client, so the credential isn't in the public APK or website bundle and can
  * be rotated in the host's environment without shipping a new app.
