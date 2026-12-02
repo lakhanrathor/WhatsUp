@@ -15,7 +15,8 @@ export default function NewChatModal({ open, onClose }) {
   const [query, setQuery] = useState("");
   const { results, loading, error, term } = useUserSearch(query);
 
-  const people = results.filter((person) => !sameId(person, user.id));
+  // You're included, so you can message yourself (notes, links), as in WhatsApp.
+  const people = results;
 
   const pick = (person) => {
     startDraftChat(person);
@@ -95,6 +96,7 @@ export default function NewChatModal({ open, onClose }) {
           <UserRow
             key={person._id}
             user={person}
+            subtitle={sameId(person, user.id) ? "Message yourself" : undefined}
             presence={isOnline(person._id)}
             onClick={() => pick(person)}
             action={

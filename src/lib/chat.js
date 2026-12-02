@@ -11,6 +11,8 @@ export function chatDisplayName(chat, userId) {
   if (!chat) return "";
   if (chat.type === "private") {
     const partner = chatPartner(chat, userId);
+    // A chat with only yourself ("Message yourself"), as in WhatsApp.
+    if (partner && sameId(partner, userId)) return `${partner.username || "You"} (You)`;
     return partner?.username || chat.name || "Private chat";
   }
   return chat.name || "Group";

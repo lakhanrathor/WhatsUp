@@ -148,9 +148,14 @@ router.post("/private-chat", async (req, res) => {
     // You can only open a chat you're part of.
     if (String(user1) !== req.userId && String(user2) !== req.userId) return notYou(res);
 
+    /* "Message yourself" is a chat whose only member is you. It needs an exact
+       match: $all [you, you] would match every 1:1 chat you're in. */
+    const self = String(user1) === String(user2);
+    const members = self ? [user1] : [user1, user2];
+
     const existing = await Chat.findOne({
       type: "private",
-      members: { $all: [user1, user2] },
+      members: self ? [user1] : { $all: members },
     });
 
     if (existing) {
@@ -168,8 +173,8 @@ router.post("/private-chat", async (req, res) => {
     const chat = new Chat({
       type: "private",
       name: "Private Chat",
-      members: [user1, user2],
-      activeMembers: [user1, user2],
+      members,
+      activeMembers: members,
     });
     await chat.save();
 

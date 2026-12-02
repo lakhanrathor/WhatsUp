@@ -22,6 +22,7 @@ import {
 } from "../lib/attachmentStore";
 import {
   chatDisplayName,
+  chatPartner,
   isRestricted,
   sortChats,
   threadAudienceIds,
@@ -361,10 +362,10 @@ export function ChatProvider({ children }) {
   /** Compose to a user with no existing chat — created lazily on first send. */
   const startDraftChat = useCallback(
     (partner) => {
+      // Match on the *other* person: matching any member would make "message
+      // yourself" open whichever 1:1 chat came first, since you're in all of them.
       const existing = chats.find(
-        (chat) =>
-          chat.type === "private" &&
-          (chat.members || []).some((member) => sameId(member, partner))
+        (chat) => chat.type === "private" && sameId(chatPartner(chat, userId), partner)
       );
 
       if (existing) {
@@ -386,7 +387,7 @@ export function ChatProvider({ children }) {
       setThread(null);
       setDraftPartner(partner);
     },
-    [chats, openChat]
+    [chats, openChat, userId]
   );
 
   /* ============================ sending ================================= */

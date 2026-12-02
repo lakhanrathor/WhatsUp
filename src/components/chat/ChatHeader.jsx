@@ -51,6 +51,8 @@ export default function ChatHeader({
 
   const isGroup = chat?.type === "group";
   const partner = chat ? chatPartner(chat, userId) : draftPartner;
+  /** "Message yourself": no one to call. */
+  const isSelf = !isGroup && Boolean(partner) && sameId(partner, userId);
   const name = chat ? chatDisplayName(chat, userId) : draftPartner?.username || "New chat";
   const selectionCount = selectedMessageIds.length;
   const encrypted = canEncryptChat(chat, userId, getKeys());
@@ -266,6 +268,8 @@ export default function ChatHeader({
       </button>
 
       <div className="panel-head__actions">
+        {!isSelf && (
+        <>
         <button
           type="button"
           className="icon-btn"
@@ -296,6 +300,8 @@ export default function ChatHeader({
         >
           <Icon name="video" size={18} />
         </button>
+        </>
+        )}
 
         <div style={{ position: "relative" }}>
           <button
