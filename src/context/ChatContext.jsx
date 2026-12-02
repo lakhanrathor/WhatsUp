@@ -1066,13 +1066,17 @@ export function ChatProvider({ children }) {
               }
             : current
         );
+        // The thread is on screen, so others' messages in it are now read (the server no-ops if nothing's new).
+        if (messages.some((message) => !sameId(message.senderId, userId))) {
+          socket?.emit("thread-read", { threadId });
+        }
       } catch (error) {
         toast.error("Couldn't load the private thread", error.message);
       } finally {
         setThreadLoading(false);
       }
     },
-    [toast]
+    [toast, socket, userId]
   );
 
   const openThread = useCallback(
@@ -1327,10 +1331,31 @@ export function ChatProvider({ children }) {
       );
     };
 
-    const onThreadMessage = ({ threadId }) => {
+    const onThreadMessage = ({ threadId, messageId }) => {
+      // Our device has it: the sender's single tick becomes two (the server ignores our own).
+      if (messageId) socket.emit("thread-delivered", { threadId, messageId });
       if (!threadIdRef.current || String(threadId) !== String(threadIdRef.current)) return;
       loadThreadMessages(threadIdRef.current, { quiet: true });
     };
+
+    /** Thread receipts: update the open thread's ticks. */
+    const setThreadStatus = (threadId, status, messageIds) => {
+      if (String(threadId) !== String(threadIdRef.current)) return;
+      setThread((current) =>
+        current
+          ? {
+              ...current,
+              messages: (current.messages || []).map((message) =>
+                messageIds.some((messageId) => sameId(message, messageId)) && message.status !== "read"
+                  ? { ...message, status }
+                  : message
+              ),
+            }
+          : current
+      );
+    };
+    const onThreadDelivered = ({ threadId, messageId }) => setThreadStatus(threadId, "delivered", [messageId]);
+    const onThreadRead = ({ threadId, messageIds }) => setThreadStatus(threadId, "read", messageIds || []);
 
     socket.on("receive-message", onReceive);
     socket.on("chat:refresh", onChatRefresh);
@@ -1339,6 +1364,8 @@ export function ChatProvider({ children }) {
     socket.on("message-delivered", onDelivered);
     socket.on("message-read", onRead);
     socket.on("thread:message", onThreadMessage);
+    socket.on("thread:delivered", onThreadDelivered);
+    socket.on("thread:read", onThreadRead);
 
     return () => {
       socket.off("receive-message", onReceive);
@@ -1348,6 +1375,8 @@ export function ChatProvider({ children }) {
       socket.off("message-delivered", onDelivered);
       socket.off("message-read", onRead);
       socket.off("thread:message", onThreadMessage);
+      socket.off("thread:delivered", onThreadDelivered);
+      socket.off("thread:read", onThreadRead);
     };
   }, [
     socket,

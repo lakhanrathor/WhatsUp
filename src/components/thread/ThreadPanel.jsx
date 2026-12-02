@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import ThreadParticipantsModal from "./ThreadParticipantsModal";
 import Icon from "../ui/Icon";
+import { Ticks } from "../chat/MessageRow";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import usePrivacyShield from "../../hooks/usePrivacyShield";
@@ -201,7 +202,10 @@ export default function ThreadPanel() {
               ) : (
                 <span>{message.text}</span>
               )}
-              <span className="thread-msg__time">{formatClock(message.createdAt)}</span>
+              <span className="thread-msg__time">
+                {formatClock(message.createdAt)}
+                {mine && message.status && <Ticks status={message.status} />}
+              </span>
             </div>
           );
         })}

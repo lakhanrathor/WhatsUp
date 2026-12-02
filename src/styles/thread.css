@@ -109,10 +109,18 @@
 
 .thread-msg__time {
   align-self: flex-end;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: var(--text-2xs);
   opacity: 0.7;
   line-height: 1;
   margin-top: 3px;
+}
+
+/* The bubble's mint "read" colour disappears on the amber thread bubble. */
+.thread-msg__time .bubble__ticks--read {
+  color: #0b5cad;
 }
 
 /* ---- Composer --------------------------------------------------------- */

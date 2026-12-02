@@ -26,7 +26,7 @@ const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers } = require("./lib/calls");
-const { markDelivered, markRead } = require("./lib/receipts");
+const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 
 const app = express();
 const server = http.createServer(app);
@@ -429,14 +429,42 @@ io.on("connection", (socket) => {
     if (await inChat(chatId)) socket.join(String(chatId));
   });
 
-  socket.on("join-thread", async (threadId) => {
-    if (!threadId) return;
+  /* Private threads are for their participants only; checked once per thread per connection. */
+  const memberThreads = new Set();
+  const inThread = async (threadId) => {
+    if (!threadId) return false;
+    const key = String(threadId);
+    if (memberThreads.has(key)) return true;
     try {
-      if (await Thread.exists({ _id: threadId, participants: currentUserId })) {
-        socket.join(`thread:${String(threadId)}`);
+      if (await Thread.exists({ _id: key, participants: currentUserId })) {
+        memberThreads.add(key);
+        return true;
       }
     } catch {
-      /* malformed id: ignore */
+      /* malformed id */
+    }
+    return false;
+  };
+
+  socket.on("join-thread", async (threadId) => {
+    if (await inThread(threadId)) socket.join(`thread:${String(threadId)}`);
+  });
+
+  socket.on("thread-delivered", async (data = {}) => {
+    if (!data.messageId || !(await inThread(data.threadId))) return;
+    try {
+      await markThreadDelivered(io, { threadId: data.threadId, messageId: data.messageId, userId: currentUserId });
+    } catch (error) {
+      console.error("thread-delivered failed:", error.message);
+    }
+  });
+
+  socket.on("thread-read", async (data = {}) => {
+    if (!(await inThread(data.threadId))) return;
+    try {
+      await markThreadRead(io, { threadId: data.threadId, userId: currentUserId });
+    } catch (error) {
+      console.error("thread-read failed:", error.message);
     }
   });
 

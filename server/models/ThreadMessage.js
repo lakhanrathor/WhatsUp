@@ -31,6 +31,15 @@ required: bodyRequired
 
 ...ENCRYPTED_FIELDS,
 
+/** Receipts, as on chat messages (see server/lib/receipts.js). */
+status:{
+type:String,
+enum:["sent","delivered","read"],
+default:"sent"
+},
+deliveredTo:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+readBy:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+
 createdAt:{
 type:Date,
 default:Date.now
