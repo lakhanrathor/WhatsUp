@@ -333,6 +333,18 @@
   font-weight: 700;
 }
 
+/* Ticks on your own last message. The bubble's read colour is tuned for the
+   purple bubble, so the list uses its own: muted, then blue once read. */
+.chat-item__preview .bubble__ticks {
+  margin-right: 4px;
+  vertical-align: -2px;
+  color: var(--text-3);
+}
+
+.chat-item__preview .bubble__ticks--read {
+  color: var(--info-500);
+}
+
 .chat-item--unread .chat-item__preview {
   color: var(--text-2);
   font-weight: 550;

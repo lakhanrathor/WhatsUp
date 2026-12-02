@@ -70,6 +70,13 @@ status:{
 },
 
 /**
+ * Who has received / read it. `status` only advances once everyone in the
+ * message's audience (sender excluded) is listed, so group ticks mean "all".
+ */
+deliveredTo:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+readBy:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+
+/**
  * Selective visibility. For encrypted messages the envelopes are what actually
  * enforce the audience; these two fields remain so the UI can label a message
  * as restricted and work out who a private thread belongs to.

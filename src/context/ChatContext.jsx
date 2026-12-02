@@ -1288,7 +1288,22 @@ export function ChatProvider({ children }) {
       }
     };
 
+    /** Keep the chat list's ticks on your own last message in step with receipts. */
+    /** `messageIds`: only these messages (a group message turns blue once everyone has read it). */
+    const patchLastStatus = (chatId, status, messageIds) => {
+      setChats((current) =>
+        current.map((chat) => {
+          const last = chat.lastMessage;
+          if (!sameId(chat, chatId) || !last || !sameId(last.senderId, userId)) return chat;
+          if (messageIds && !messageIds.some((messageId) => sameId(last, messageId))) return chat;
+          if (last.status === "read" || (status === "delivered" && last.status !== "sent")) return chat;
+          return { ...chat, lastMessage: { ...last, status } };
+        })
+      );
+    };
+
     const onDelivered = ({ chatId, messageId }) => {
+      patchLastStatus(chatId, "delivered", [messageId]);
       if (String(chatId) !== String(activeChatIdRef.current)) return;
       setMessages((current) =>
         current.map((message) =>
@@ -1299,12 +1314,15 @@ export function ChatProvider({ children }) {
       );
     };
 
-    const onRead = ({ chatId, userId: readerId }) => {
-      if (String(chatId) !== String(activeChatIdRef.current)) return;
+    const onRead = ({ chatId, userId: readerId, messageIds }) => {
       if (sameId(readerId, userId)) return;
+      patchLastStatus(chatId, "read", messageIds);
+      if (String(chatId) !== String(activeChatIdRef.current)) return;
+      // `messageIds` lists what became fully read; without it (older server) it's all of them.
+      const isRead = (message) => !messageIds || messageIds.some((messageId) => sameId(message, messageId));
       setMessages((current) =>
         current.map((message) =>
-          sameId(message.senderId, userId) ? { ...message, status: "read" } : message
+          sameId(message.senderId, userId) && isRead(message) ? { ...message, status: "read" } : message
         )
       );
     };

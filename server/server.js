@@ -14,7 +14,6 @@ const { Server } = require("socket.io");
 
 const requireAuth = require("./middleware/auth");
 const Chat = require("./models/Chat");
-const Message = require("./models/Message");
 const Thread = require("./models/Thread");
 const { mailerStatus } = require("./lib/mailer");
 const processScheduledMessages = require("./workers/scheduledMessageWorker");
@@ -27,6 +26,7 @@ const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers } = require("./lib/calls");
+const { markDelivered, markRead } = require("./lib/receipts");
 
 const app = express();
 const server = http.createServer(app);
@@ -469,16 +469,7 @@ io.on("connection", (socket) => {
     if (!data.messageId || !(await inChat(data.chatId))) return;
     try {
       // Only someone else's message, in a chat this socket was admitted to.
-      const result = await Message.updateOne(
-        { _id: data.messageId, chatId: data.chatId, senderId: { $ne: currentUserId }, status: "sent" },
-        { $set: { status: "delivered" } }
-      );
-      if (result.modifiedCount) {
-        io.to(String(data.chatId)).emit("message-delivered", {
-          chatId: String(data.chatId),
-          messageId: String(data.messageId),
-        });
-      }
+      await markDelivered(io, { chatId: data.chatId, messageId: data.messageId, userId: currentUserId });
     } catch (error) {
       console.error("message-delivered failed:", error.message);
     }
@@ -488,18 +479,7 @@ io.on("connection", (socket) => {
     if (!(await inChat(data.chatId))) return;
     try {
       // The reader is whoever this socket is, not whoever the payload claims.
-      await Message.updateMany(
-        {
-          chatId: data.chatId,
-          senderId: { $ne: currentUserId },
-          status: { $ne: "read" },
-        },
-        { $set: { status: "read" } }
-      );
-      io.to(String(data.chatId)).emit("message-read", {
-        chatId: String(data.chatId),
-        userId: currentUserId,
-      });
+      await markRead(io, { chatId: data.chatId, userId: currentUserId });
     } catch (error) {
       console.error("message-read failed:", error.message);
     }

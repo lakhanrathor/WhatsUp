@@ -1,6 +1,7 @@
 import { useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
+import { Ticks } from "../chat/MessageRow";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { attachmentLabel } from "../../lib/attachments";
 import { listTimestamp, sameId } from "../../lib/format";
@@ -71,9 +72,11 @@ export default function ChatListItem({
   let preview = isGroup ? "No messages yet" : "Say hello 👋";
   let previewIsPlaceholder = !last?.text;
 
+  // Your own last message shows its ticks instead of "You:", as in WhatsApp.
+  const lastIsMine = Boolean(last) && sameId(last.senderId, userId);
+
   const prefixFor = () => {
-    const mine = sameId(last.senderId, userId);
-    if (mine) return "You: ";
+    if (lastIsMine) return "";
     return isGroup && last.senderId?.username ? `${last.senderId.username}: ` : "";
   };
 
@@ -149,6 +152,7 @@ export default function ChatListItem({
                 }}
               />
             )}
+            {lastIsMine && last.status && <Ticks status={last.status} />}
             {previewIsPlaceholder ? <em>{preview}</em> : preview}
           </span>
 

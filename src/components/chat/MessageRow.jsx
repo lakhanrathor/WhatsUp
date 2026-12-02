@@ -18,7 +18,7 @@ const SWIPE_TRIGGER = 58;
    claim it as a vertical scroll. */
 const AXIS_SLOP = 10;
 
-function Ticks({ status }) {
+export function Ticks({ status }) {
   if (status === "sending") {
     return (
       <span className="bubble__ticks" title="Sending…">
