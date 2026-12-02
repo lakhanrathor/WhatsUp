@@ -119,7 +119,9 @@ app.use("/api/stickers", stickerRoutes);
  * Read from GitHub releases and cached, so publishing a release is all it takes.
  * Set APP_UPDATE_PROMPT=off on the host to silence the prompt everywhere.
  */
-const RELEASES_URL = "https://api.github.com/repos/lakhanrathor/WhatsUp/releases/latest";
+/* The public "latest" redirect, not the REST API: the API's 60-requests/hour
+   unauthenticated limit is per IP, and shared hosting IPs exhaust it. */
+const RELEASES_PAGE = "https://github.com/lakhanrathor/WhatsUp/releases";
 let latestRelease = { at: 0, value: null };
 
 app.get("/api/app/latest", async (req, res) => {
@@ -127,18 +129,20 @@ app.get("/api/app/latest", async (req, res) => {
 
   if (Date.now() - latestRelease.at > 15 * 60 * 1000) {
     try {
-      const response = await fetch(RELEASES_URL, {
-        headers: { Accept: "application/vnd.github+json", "User-Agent": "whatsup-server" },
+      const response = await fetch(`${RELEASES_PAGE}/latest`, {
+        redirect: "manual",
         signal: AbortSignal.timeout(5000),
       });
-      const release = response.ok ? await response.json() : null;
-      const apk = release?.assets?.find((asset) => asset.name.endsWith(".apk"));
+      const tag = (response.headers.get("location") || "").match(/\/tag\/v?([\d.]+)$/)?.[1];
+      if (!tag) throw new Error(`no release tag (HTTP ${response.status})`);
       latestRelease = {
         at: Date.now(),
-        value: apk ? { version: String(release.tag_name).replace(/^v/, ""), url: apk.browser_download_url } : null,
+        // Releases attach the APK as WhatsUp-v<version>.apk; keep that name.
+        value: { version: tag, url: `${RELEASES_PAGE}/download/v${tag}/WhatsUp-v${tag}.apk` },
       };
-    } catch {
-      /* keep the previous answer; GitHub being slow must not break app start */
+    } catch (error) {
+      console.warn(`App update check failed: ${error.message}`);
+      // Keep the previous answer; GitHub being slow must not break app start.
     }
   }
   return res.json(latestRelease.value || { version: null });
