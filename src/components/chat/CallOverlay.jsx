@@ -4,6 +4,7 @@ import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import { useCall } from "../../context/CallContext";
 import { callDuration, hasTurn } from "../../lib/webrtc";
+import { nativeRinging } from "../../lib/callActions";
 import { id } from "../../lib/format";
 
 const STATUS_TEXT = {
@@ -42,6 +43,8 @@ export default function CallOverlay() {
   if (!call) return null;
 
   const incoming = call.status === "incoming";
+  // The Android app (v1.0.4+) rings with the phone's own call screen; this card would just cover the chat.
+  if (incoming && nativeRinging()) return null;
   const name = call.peerUser?.username || "Unknown";
   const status =
     call.status === "active" ? callDuration(elapsed) : STATUS_TEXT[call.status] || "";

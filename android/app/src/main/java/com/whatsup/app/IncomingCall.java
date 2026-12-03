@@ -1,5 +1,6 @@
 package com.whatsup.app;
 
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -10,6 +11,7 @@ import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.PowerManager;
 import android.service.notification.StatusBarNotification;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
@@ -93,7 +95,7 @@ final class IncomingCall {
         );
 
         Person person = new Person.Builder().setName(name).setImportant(true).build();
-        Notification notification = new NotificationCompat.Builder(context, RING_CHANNEL)
+        NotificationCompat.Builder builder = new NotificationCompat.Builder(context, RING_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_brand_foreground)
             .setColor(0xFF6366F1)
             .setContentTitle(name)
@@ -105,12 +107,17 @@ final class IncomingCall {
             .setAutoCancel(false)
             .setTimeoutAfter(RING_MS)
             .setContentIntent(open)
-            .setFullScreenIntent(open, true)
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer))
             // Pre-channel Android versions take sound and vibration from the notification.
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
-            .setVibrate(VIBRATION)
-            .build();
+            .setVibrate(VIBRATION);
+        /* Full screen only when the phone is locked or asleep. Android 10+ already shows a
+           banner instead while the phone is in use, but older versions would open the app
+           over whatever the user is doing. (Android 12+ requires it for this call style.) */
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q || !inUse(context)) {
+            builder.setFullScreenIntent(open, true);
+        }
+        Notification notification = builder.build();
         notification.flags |= Notification.FLAG_INSISTENT; // keep ringing until handled
 
         try {
@@ -118,6 +125,13 @@ final class IncomingCall {
         } catch (SecurityException ignored) {
             // Notification permission not granted: nothing we can show.
         }
+    }
+
+    /** The phone is awake and unlocked, i.e. someone is using it. */
+    private static boolean inUse(Context context) {
+        PowerManager power = context.getSystemService(PowerManager.class);
+        KeyguardManager keyguard = context.getSystemService(KeyguardManager.class);
+        return power != null && power.isInteractive() && (keyguard == null || !keyguard.isKeyguardLocked());
     }
 
     /** Stop ringing. Returns true if it was still ringing (so the call was missed if nobody answered). */

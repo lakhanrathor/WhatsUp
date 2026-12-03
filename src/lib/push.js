@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { authApi } from "./api";
-import { nativeRinging } from "./callActions";
+import { nativeRinging, refreshNotificationPermission } from "./callActions";
 
 /**
  * Push notifications for the Android app (Firebase Cloud Messaging).
@@ -71,6 +71,7 @@ export async function startPush(onTap) {
   if (permission.receive === "prompt" || permission.receive === "prompt-with-rationale") {
     permission = await PushNotifications.requestPermissions();
   }
+  await refreshNotificationPermission(); // before registering, which reports whether we can ring
   if (permission.receive === "granted") await PushNotifications.register();
 
   return () => listeners.forEach((listener) => listener.remove());
