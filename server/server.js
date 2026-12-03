@@ -25,7 +25,7 @@ const scheduledMessageRoutes = require("./routes/scheduledMessageRoutes");
 const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
-const { registerCallHandlers } = require("./lib/calls");
+const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 
 const app = express();
@@ -146,6 +146,12 @@ app.get("/api/app/latest", async (req, res) => {
     }
   }
   return res.json(latestRelease.value || { version: null });
+});
+
+/** Decline from the phone's ringing notification, where the app may not be running. */
+app.post("/api/calls/:callId/decline", requireAuth, (req, res) => {
+  const declined = declineFromNotification(io, req.params.callId, req.userId);
+  return res.status(declined ? 200 : 404).json({ ok: declined });
 });
 
 /**

@@ -123,6 +123,13 @@ new mongoose.Schema({
         type:[String],
         default:[],
         select:false
+    },
+
+    /** The subset of pushTokens whose app rings natively for calls (v1.0.4+). */
+    ringTokens:{
+        type:[String],
+        default:[],
+        select:false
     }
 
 });

@@ -1,6 +1,6 @@
 const User = require("../models/User");
 const { userRoom } = require("./realtime");
-const { pushCall, hasPushTokens } = require("./push");
+const { pushCall, pushCallEnded, hasPushTokens } = require("./push");
 
 /**
  * Signalling relay for 1:1 voice calls.
@@ -73,12 +73,32 @@ async function ring(io, socket, onlineUsers, payload = {}) {
     media: payload.media === "video" ? "video" : "audio",
   };
 
-  active.set(callId, { from, to, startedAt: Date.now(), incoming, ice: [], answered: false });
+  active.set(callId, { from, to, startedAt: Date.now(), incoming, ice: [], answered: false, callerName: who.name, chatId });
 
   if (online) io.to(userRoom(to)).emit("call:incoming", incoming);
   // Ring their phone too, even if they're on the website right now.
   // shortcut: the notification isn't withdrawn when the call is answered elsewhere; it expires with its 45s TTL.
   pushCall(to, { callId, callerName: who.name, chatId });
+}
+
+/**
+ * The callee's phone may be ringing natively (v1.0.4+, even with the app closed):
+ * stop it. "missed" also leaves a missed-call notification there.
+ */
+function stopPhoneRinging(callId, call, reason) {
+  if (!call) return;
+  pushCallEnded(call.to, { callId, callerName: call.callerName, chatId: call.chatId, reason });
+}
+
+/** Decline from the phone's notification (no socket: the app may be closed). */
+function declineFromNotification(io, callId, userId) {
+  const call = active.get(String(callId));
+  if (!call || call.to !== userId || call.answered) return false;
+  io.to(userRoom(call.from)).emit("call:declined", { callId: String(callId), from: userId });
+  // The callee's other devices (e.g. the website) stop ringing too.
+  io.to(userRoom(userId)).emit("call:taken", { callId: String(callId) });
+  active.delete(String(callId));
+  return true;
 }
 
 /** A callee's app just connected (often because a call push woke it): hand over any call still ringing for them. */
@@ -126,10 +146,11 @@ function registerCallHandlers(io, socket, onlineUsers) {
 
   socket.on("call:answer", (payload = {}) => {
     const call = participantOf(payload.callId, socket.data.userId);
-    if (call) {
+    if (call && !call.answered) {
       call.answered = true;
       call.incoming = null; // the offer and buffered candidates are no longer needed
       call.ice = [];
+      stopPhoneRinging(String(payload.callId), call, "answered");
     }
     relay(io, socket, "call:answered", payload, { field: "sdp", limit: MAX_SDP });
   });
@@ -154,13 +175,22 @@ function registerCallHandlers(io, socket, onlineUsers) {
   socket.on("call:ringing", (payload = {}) => relay(io, socket, "call:ringing", payload, {}));
 
   socket.on("call:decline", (payload = {}) => {
+    const callId = String(payload.callId || "");
+    const call = participantOf(callId, socket.data.userId);
     relay(io, socket, "call:declined", payload, {});
-    active.delete(String(payload.callId || ""));
+    if (call && !call.answered) stopPhoneRinging(callId, call, "declined");
+    active.delete(callId);
   });
 
   socket.on("call:hangup", (payload = {}) => {
+    const callId = String(payload.callId || "");
+    const call = participantOf(callId, socket.data.userId);
     relay(io, socket, "call:hangup", payload, {});
-    active.delete(String(payload.callId || ""));
+    // Hung up before anyone answered: the caller gave up (missed) or the callee rejected it.
+    if (call && !call.answered) {
+      stopPhoneRinging(callId, call, call.from === socket.data.userId ? "missed" : "declined");
+    }
+    active.delete(callId);
   });
 
   /**
@@ -193,9 +223,10 @@ function registerCallHandlers(io, socket, onlineUsers) {
         from: userId,
         reason: "disconnected",
       });
+      if (!call.answered && call.from === userId) stopPhoneRinging(callId, call, "missed");
       active.delete(callId);
     }
   });
 }
 
-module.exports = { registerCallHandlers, activeCalls: active };
+module.exports = { registerCallHandlers, declineFromNotification, activeCalls: active };

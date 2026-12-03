@@ -15,6 +15,7 @@ import {
   loadIceServers,
   stopStream,
 } from "../lib/webrtc";
+import { onCallAction, stopNativeRinging } from "../lib/callActions";
 import { id } from "../lib/format";
 import { useAuth } from "./AuthContext";
 import { useSocket } from "./SocketContext";
@@ -559,6 +560,39 @@ export function CallProvider({ children }) {
   }, [socket]);
 
   useEffect(() => cleanup, [cleanup]);
+
+  /* ---- Android app (v1.0.4+): the native ringing call screen ---- */
+
+  // Stop the phone ringing once this call is no longer just "incoming": answered, declined or ended.
+  const ringingIdRef = useRef(null);
+  useEffect(() => {
+    const incomingId = call?.status === "incoming" ? call.callId : null;
+    if (ringingIdRef.current && ringingIdRef.current !== incomingId) stopNativeRinging(ringingIdRef.current);
+    ringingIdRef.current = incomingId;
+  }, [call?.status, call?.callId]);
+
+  // "Answer" on the ringing notification: answer when the call reaches the app (it may already have).
+  const [answerOnArrival, setAnswerOnArrival] = useState(null);
+  useEffect(() => {
+    let stop = () => {};
+    let cancelled = false;
+    onCallAction((action) => {
+      if (action.action === "answer" && action.callId) setAnswerOnArrival(String(action.callId));
+    }).then((cleanup) => {
+      if (cancelled) cleanup();
+      else stop = cleanup;
+    });
+    return () => {
+      cancelled = true;
+      stop();
+    };
+  }, []);
+  useEffect(() => {
+    if (answerOnArrival && call?.status === "incoming" && call.callId === answerOnArrival) {
+      setAnswerOnArrival(null);
+      acceptCall();
+    }
+  }, [answerOnArrival, call?.status, call?.callId, acceptCall]);
 
   const value = useMemo(
     () => ({

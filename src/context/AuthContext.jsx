@@ -18,6 +18,7 @@ import {
 } from "../lib/crypto";
 import { clearKeys, getSessionKeys, persistKeys, restoreKeys } from "../lib/keystore";
 import { stopPush } from "../lib/push";
+import { clearCallAuth } from "../lib/callActions";
 
 const AuthContext = createContext(null);
 
@@ -237,6 +238,7 @@ export function AuthProvider({ children }) {
 
   const logout = useCallback(() => {
     stopPush(); // before persist(null): the request still needs this session's token
+    clearCallAuth();
     persist(null);
     setUser(null);
     setKeyState({ status: "checking", publicKey: null, message: "" });

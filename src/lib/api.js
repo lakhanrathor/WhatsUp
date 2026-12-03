@@ -160,7 +160,9 @@ export const authApi = {
   publicKeyOf: (userId) => api.get(`/auth/keys/${userId}`),
 
   /* --- push notifications (Android app) --- */
-  registerPush: (token) => api.post("/auth/push-token", { token }, { idempotent: true }),
+  /** ringing: this install rings natively for calls (Android app v1.0.4+). */
+  registerPush: (token, ringing) =>
+    api.post("/auth/push-token", { token, ringing: Boolean(ringing) }, { idempotent: true }),
   unregisterPush: (token) => api.del("/auth/push-token", { token }),
 
   uploadProfilePic: (userId, file) => {

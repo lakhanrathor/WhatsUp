@@ -517,19 +517,25 @@ const MAX_PUSH_TOKENS = 5; // devices per account; the oldest is dropped first
 const isPushToken = (value) => typeof value === "string" && value.length > 20 && value.length < 4096;
 
 router.post("/push-token", requireAuth, async (req, res) => {
-  const { token } = req.body || {};
+  // ringing: this install rings natively for calls (Android app v1.0.4+).
+  const { token, ringing } = req.body || {};
   if (!isPushToken(token)) return res.status(400).json({ message: "Invalid push token." });
 
   try {
     // A phone signed into a new account must stop receiving the old account's pushes.
     await User.updateMany(
-      { _id: { $ne: req.userId }, pushTokens: token },
-      { $pull: { pushTokens: token } }
+      { _id: { $ne: req.userId }, $or: [{ pushTokens: token }, { ringTokens: token }] },
+      { $pull: { pushTokens: token, ringTokens: token } }
     );
-    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token } });
+    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token, ringTokens: token } });
     await User.updateOne(
       { _id: req.userId },
-      { $push: { pushTokens: { $each: [token], $slice: -MAX_PUSH_TOKENS } } }
+      {
+        $push: {
+          pushTokens: { $each: [token], $slice: -MAX_PUSH_TOKENS },
+          ...(ringing ? { ringTokens: { $each: [token], $slice: -MAX_PUSH_TOKENS } } : {}),
+        },
+      }
     );
     return res.json({ ok: true });
   } catch (error) {
@@ -542,7 +548,7 @@ router.delete("/push-token", requireAuth, async (req, res) => {
   if (!isPushToken(token)) return res.status(400).json({ message: "Invalid push token." });
 
   try {
-    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token } });
+    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token, ringTokens: token } });
     return res.json({ ok: true });
   } catch (error) {
     return fail(res, error);

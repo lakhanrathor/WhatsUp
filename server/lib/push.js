@@ -59,15 +59,42 @@ const DEAD_TOKEN = new Set([
  * Never throws: a push failure must not fail the message or call that caused it.
  */
 async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlSeconds }) {
-  const fcm = getMessaging();
+  const users = await tokensOf(userIds);
+  const tokens = [...new Set(users.flatMap((user) => user.pushTokens || []))];
+  return send(tokens, {
+    notification: { title, body },
+    data,
+    ttlSeconds,
+    androidNotification: {
+      channelId: channel,
+      tag, // a newer notification with the same tag replaces the older one
+      icon: "ic_launcher_brand_foreground",
+      color: "#6366F1",
+    },
+  });
+}
+
+async function tokensOf(userIds) {
   const ids = [...new Set((userIds || []).map(String))];
-  if (!fcm || ids.length === 0) return;
+  if (!getMessaging() || ids.length === 0) return [];
+  try {
+    return await User.find({ _id: { $in: ids } }).select("+pushTokens +ringTokens").lean();
+  } catch (error) {
+    console.error(`Push failed: ${error.message}`);
+    return [];
+  }
+}
+
+/**
+ * Send one FCM message to the given tokens. Without `notification` it's data-only:
+ * the app's own service handles it even when closed (that's how calls ring).
+ * Never throws: a push failure must not fail the message or call that caused it.
+ */
+async function send(tokens, { notification, data = {}, ttlSeconds, androidNotification }) {
+  const fcm = getMessaging();
+  if (!fcm || tokens.length === 0) return;
 
   try {
-    const users = await User.find({ _id: { $in: ids } }).select("+pushTokens").lean();
-    const tokens = [...new Set(users.flatMap((user) => user.pushTokens || []))];
-    if (tokens.length === 0) return;
-
     // FCM data values must be strings.
     const stringData = Object.fromEntries(
       Object.entries(data)
@@ -77,17 +104,12 @@ async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlS
 
     const result = await fcm.sendEachForMulticast({
       tokens,
-      notification: { title, body },
+      ...(notification ? { notification } : {}),
       data: stringData,
       android: {
         priority: "high",
         ttl: (ttlSeconds ?? 24 * 60 * 60) * 1000,
-        notification: {
-          channelId: channel,
-          tag, // a newer notification with the same tag replaces the older one
-          icon: "ic_launcher_brand_foreground",
-          color: "#6366F1",
-        },
+        ...(androidNotification ? { notification: androidNotification } : {}),
       },
     });
 
@@ -96,7 +118,10 @@ async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlS
       return !response.success && DEAD_TOKEN.has(response.error?.code);
     });
     if (dead.length) {
-      await User.updateMany({ pushTokens: { $in: dead } }, { $pull: { pushTokens: { $in: dead } } });
+      await User.updateMany(
+        { $or: [{ pushTokens: { $in: dead } }, { ringTokens: { $in: dead } }] },
+        { $pull: { pushTokens: { $in: dead }, ringTokens: { $in: dead } } }
+      );
     }
   } catch (error) {
     console.error(`Push failed: ${error.message}`);
@@ -132,15 +157,38 @@ function pushThreadMessage(recipients, { thread, senderName }) {
   });
 }
 
-/** An incoming call. Short-lived: a call notification is useless once it stops ringing. */
-function pushCall(calleeId, { callId, callerName, chatId }) {
-  return pushToUsers([calleeId], {
-    title: "Incoming call",
-    body: `${callerName} is calling you`,
-    data: { type: "call", callId, chatId },
-    channel: "calls",
-    tag: `call:${callId}`,
-    ttlSeconds: 45,
+const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stopped ringing
+
+/**
+ * An incoming call. Phones that ring natively (v1.0.4+) get a data-only push their
+ * call service turns into a ringing call screen; older installs get a notification.
+ */
+async function pushCall(calleeId, { callId, callerName, chatId }) {
+  const [user] = await tokensOf([calleeId]);
+  if (!user) return;
+  const ring = user.ringTokens || [];
+  const plain = (user.pushTokens || []).filter((token) => !ring.includes(token));
+
+  await Promise.all([
+    send(ring, { data: { type: "call", callId, callerName, chatId }, ttlSeconds: CALL_TTL_SECONDS }),
+    send(plain, {
+      notification: { title: "Incoming call", body: `${callerName} is calling you` },
+      data: { type: "call", callId, chatId },
+      ttlSeconds: CALL_TTL_SECONDS,
+      androidNotification: { channelId: "calls", tag: `call:${callId}`, icon: "ic_launcher_brand_foreground", color: "#6366F1" },
+    }),
+  ]);
+}
+
+/**
+ * Stop a ringing phone. reason "missed" (caller gave up) also leaves a missed-call
+ * notification; "answered" / "declined" (handled on another device) just stop it.
+ */
+async function pushCallEnded(calleeId, { callId, callerName, chatId, reason }) {
+  const [user] = await tokensOf([calleeId]);
+  await send(user?.ringTokens || [], {
+    data: { type: "call-ended", callId, callerName, chatId, reason },
+    ttlSeconds: CALL_TTL_SECONDS,
   });
 }
 
@@ -155,4 +203,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushMessage, pushThreadMessage, pushCall, hasPushTokens };
+module.exports = { pushMessage, pushThreadMessage, pushCall, pushCallEnded, hasPushTokens };
