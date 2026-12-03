@@ -21,7 +21,7 @@ import { usePhotoViewer } from "../context/PhotoViewerContext";
 import { useToast } from "../context/ToastContext";
 import { useIsMobile, useViewportHeight } from "../hooks";
 import { startPush } from "../lib/push";
-import { setCallAuth } from "../lib/callActions";
+import { onCallAction, setCallAuth } from "../lib/callActions";
 import { checkForAppUpdate, snoozeAppUpdate } from "../lib/appUpdate";
 import { useDialog } from "../context/DialogContext";
 
@@ -52,7 +52,15 @@ export default function ChatApp() {
   useEffect(() => {
     let stop = () => {};
     let cancelled = false;
-    setCallAuth(user?.token); // lets the ringing notification's Decline work with the app closed
+    setCallAuth(user?.token); // lets Decline and delivery reports work with the app closed
+    // Tapping a message notification the phone showed itself (v1.0.6+) opens that chat.
+    let stopTaps = () => {};
+    onCallAction((action) => {
+      if (action.action === "chat" && action.chatId) openChatRef.current({ _id: action.chatId });
+    }).then((cleanup) => {
+      if (cancelled) cleanup();
+      else stopTaps = cleanup;
+    });
     startPush((data) => {
       // Calls need nothing here: the server re-sends a ringing call as soon as we connect.
       if ((data.type === "message" || data.type === "thread") && data.chatId) {
@@ -67,6 +75,7 @@ export default function ChatApp() {
     return () => {
       cancelled = true;
       stop();
+      stopTaps();
     };
   }, [user?.id]);
 

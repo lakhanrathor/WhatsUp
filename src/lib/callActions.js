@@ -33,6 +33,17 @@ export const nativeRinging = () => hasCallScreen() && notificationsAllowed;
 
 const quietly = (promise) => promise.catch(() => {});
 
+/** v1.0.6+: the phone shows message notifications itself and reports delivery while closed. */
+export async function supportsNativeMessages() {
+  if (!hasCallScreen()) return false;
+  try {
+    await CallActions.nativeMessages(); // missing on v1.0.4/1.0.5, so this rejects there
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 /** The call was answered, declined or ended in the app: stop the phone ringing. */
 export function stopNativeRinging(callId) {
   if (hasCallScreen() && callId) quietly(CallActions.stopRinging({ callId: String(callId) }));
@@ -48,10 +59,30 @@ export function clearCallAuth() {
 }
 
 /** Answer / open taps on the ringing notification, including the one that launched the app. */
+/* One native listener shared by every subscriber (calls, chats): Android hands a
+   tap that launched the app to the first listener only, so fan it out here and
+   replay a just-arrived tap to subscribers that register a moment later. */
+const subscribers = new Set();
+let nativeListener = null;
+let lastAction = null; // { action, at }
+const REPLAY_MS = 10_000;
+
+function dispatch(action) {
+  if (!action?.action) return;
+  lastAction = { action, at: Date.now() };
+  subscribers.forEach((handler) => handler(action));
+}
+
 export async function onCallAction(handler) {
   if (!hasCallScreen()) return () => {};
-  const listener = await CallActions.addListener("callAction", handler);
-  const pending = await CallActions.getPending();
-  if (pending?.action) handler(pending);
-  return () => listener.remove();
+  subscribers.add(handler);
+  if (lastAction && Date.now() - lastAction.at < REPLAY_MS) handler(lastAction.action);
+  if (!nativeListener) {
+    nativeListener = CallActions.addListener("callAction", dispatch).then(async (listener) => {
+      dispatch(await CallActions.getPending());
+      return listener;
+    });
+  }
+  await nativeListener;
+  return () => subscribers.delete(handler);
 }

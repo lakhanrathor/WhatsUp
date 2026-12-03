@@ -26,6 +26,7 @@ const {
 
 const { fail } = require("../lib/respond");
 const requireAuth = require("../middleware/auth");
+const { markDelivered } = require("../lib/receipts");
 
 const router = express.Router();
 
@@ -408,6 +409,23 @@ router.post("/send-message", async (req, res) => {
 });
 
 /* -------------------------- message status ----------------------------- */
+
+/* --------------------- delivered (from the phone's push) ------------------ */
+
+/** The Android app received the message's push while closed: ✓✓ for the sender. */
+router.post("/delivered", async (req, res) => {
+  try {
+    const { chatId, messageId } = req.body || {};
+    if (!chatId || !messageId) return res.status(400).json({ message: "chatId and messageId are required." });
+    if (!(await Chat.exists({ _id: chatId, members: req.userId }))) {
+      return res.status(403).json({ message: "You're not part of this chat." });
+    }
+    await markDelivered(req.app.get("io"), { chatId, messageId, userId: req.userId });
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
 /* --------------------------- get messages ------------------------------ */
 

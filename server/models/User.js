@@ -138,6 +138,13 @@ new mongoose.Schema({
         type:[String],
         default:[],
         select:false
+    },
+
+    /** The subset that shows message notifications itself and reports delivery (v1.0.6+). */
+    messageTokens:{
+        type:[String],
+        default:[],
+        select:false
     }
 
 });

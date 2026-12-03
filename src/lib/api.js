@@ -161,8 +161,12 @@ export const authApi = {
 
   /* --- push notifications (Android app) --- */
   /** ringing: this install rings natively for calls (Android app v1.0.4+). */
-  registerPush: (token, ringing) =>
-    api.post("/auth/push-token", { token, ringing: Boolean(ringing) }, { idempotent: true }),
+  registerPush: (token, ringing, nativeMessages) =>
+    api.post(
+      "/auth/push-token",
+      { token, ringing: Boolean(ringing), nativeMessages: Boolean(nativeMessages) },
+      { idempotent: true }
+    ),
   unregisterPush: (token) => api.del("/auth/push-token", { token }),
 
   /** { username?, about? } -> { username, about, email, profilePic }. 409 when the username is taken. */

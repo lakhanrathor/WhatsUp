@@ -43,6 +43,12 @@ public class CallActionsPlugin extends Plugin {
         else pending = data;
     }
 
+    /** Present from v1.0.6: this install shows message notifications itself and reports delivery. */
+    @PluginMethod
+    public void nativeMessages(PluginCall call) {
+        call.resolve();
+    }
+
     @PluginMethod
     public void getPending(PluginCall call) {
         JSObject result = pending != null ? pending : new JSObject();

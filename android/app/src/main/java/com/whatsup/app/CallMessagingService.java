@@ -21,6 +21,11 @@ public class CallMessagingService extends MessagingService {
             IncomingCall.show(this, data.get("callId"), data.get("callerName"), data.get("chatId"));
             return;
         }
+        // Data-only message pushes (v1.0.6+ installs) carry a title; older-style ones go to the plugin.
+        if (("message".equals(type) || "thread".equals(type)) && data.get("title") != null) {
+            MessageNotification.handle(this, data);
+            return;
+        }
         if ("call-ended".equals(type)) {
             String callId = data.get("callId");
             boolean wasRinging = IncomingCall.cancel(this, callId);

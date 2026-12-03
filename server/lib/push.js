@@ -61,24 +61,30 @@ const DEAD_TOKEN = new Set([
 async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlSeconds }) {
   const users = await tokensOf(userIds);
   const tokens = [...new Set(users.flatMap((user) => user.pushTokens || []))];
-  return send(tokens, {
-    notification: { title, body },
-    data,
-    ttlSeconds,
-    androidNotification: {
-      channelId: channel,
-      tag, // a newer notification with the same tag replaces the older one
-      icon: "ic_launcher_brand_foreground",
-      color: "#6366F1",
-    },
-  });
+  // v1.0.6+ installs show the notification themselves, so receiving it can confirm delivery.
+  const native = new Set(users.flatMap((user) => user.messageTokens || []));
+
+  await Promise.all([
+    send([...native], { data: { ...data, title, body, tag }, ttlSeconds }),
+    send(tokens.filter((token) => !native.has(token)), {
+      notification: { title, body },
+      data,
+      ttlSeconds,
+      androidNotification: {
+        channelId: channel,
+        tag, // a newer notification with the same tag replaces the older one
+        icon: "ic_launcher_brand_foreground",
+        color: "#6366F1",
+      },
+    }),
+  ]);
 }
 
 async function tokensOf(userIds) {
   const ids = [...new Set((userIds || []).map(String))];
   if (!getMessaging() || ids.length === 0) return [];
   try {
-    return await User.find({ _id: { $in: ids } }).select("+pushTokens +ringTokens").lean();
+    return await User.find({ _id: { $in: ids } }).select("+pushTokens +ringTokens +messageTokens").lean();
   } catch (error) {
     console.error(`Push failed: ${error.message}`);
     return [];
@@ -119,8 +125,8 @@ async function send(tokens, { notification, data = {}, ttlSeconds, androidNotifi
     });
     if (dead.length) {
       await User.updateMany(
-        { $or: [{ pushTokens: { $in: dead } }, { ringTokens: { $in: dead } }] },
-        { $pull: { pushTokens: { $in: dead }, ringTokens: { $in: dead } } }
+        { $or: [{ pushTokens: { $in: dead } }, { ringTokens: { $in: dead } }, { messageTokens: { $in: dead } }] },
+        { $pull: { pushTokens: { $in: dead }, ringTokens: { $in: dead }, messageTokens: { $in: dead } } }
       );
     }
   } catch (error) {
@@ -140,18 +146,18 @@ function pushMessage(recipients, { chat, message, senderName }) {
   return pushToUsers(recipients, {
     title: group ? `${senderName} · ${chat.name || "Group"}` : senderName,
     body: text,
-    data: { type: "message", chatId: chat._id },
+    data: { type: "message", chatId: chat._id, messageId: message._id },
     channel: "messages",
     tag: `chat:${chat._id}`,
   });
 }
 
 /** A new message in a private thread. */
-function pushThreadMessage(recipients, { thread, senderName }) {
+function pushThreadMessage(recipients, { thread, messageId, senderName }) {
   return pushToUsers(recipients, {
     title: senderName,
     body: "New message in a private discussion",
-    data: { type: "thread", threadId: thread._id, chatId: thread.parentChat },
+    data: { type: "thread", threadId: thread._id, chatId: thread.parentChat, messageId },
     channel: "messages",
     tag: `thread:${thread._id}`,
   });

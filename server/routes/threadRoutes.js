@@ -13,6 +13,7 @@ const {
 
 const { fail } = require("../lib/respond");
 const requireAuth = require("../middleware/auth");
+const { markThreadDelivered } = require("../lib/receipts");
 
 const router = express.Router();
 
@@ -147,7 +148,7 @@ router.post("/send-message", async (req, res) => {
 
     pushThreadMessage(
       (thread.participants || []).map(String).filter((id) => id !== String(senderId)),
-      { thread, senderName: created.senderId?.username || "Someone" }
+      { thread, messageId: message._id, senderName: created.senderId?.username || "Someone" }
     );
 
     return res.status(201).json(forRecipient(created, senderId));
@@ -165,6 +166,21 @@ router.get("/message/:messageId", async (req, res) => {
     }).populate("participants", PARTICIPANT_FIELDS);
     // Outsiders see "no thread", not who's in it.
     return res.json(thread && isParticipant(thread, req.userId) ? thread : null);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* --------------------- delivered (from the phone's push) ------------------ */
+
+/** The Android app received a thread message's push while closed: ✓✓ for the sender. */
+router.post("/delivered", async (req, res) => {
+  try {
+    const { threadId, messageId } = req.body || {};
+    if (!threadId || !messageId) return res.status(400).json({ message: "threadId and messageId are required." });
+    if (!(await Thread.exists({ _id: threadId, participants: req.userId }))) return notParticipant(res);
+    await markThreadDelivered(req.app.get("io"), { threadId, messageId, userId: req.userId });
+    return res.json({ ok: true });
   } catch (error) {
     return fail(res, error);
   }

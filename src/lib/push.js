@@ -1,7 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { authApi } from "./api";
-import { nativeRinging, refreshNotificationPermission } from "./callActions";
+import { nativeRinging, refreshNotificationPermission, supportsNativeMessages } from "./callActions";
 
 /**
  * Push notifications for the Android app (Firebase Cloud Messaging).
@@ -53,9 +53,9 @@ export async function startPush(onTap) {
   });
 
   const listeners = await Promise.all([
-    PushNotifications.addListener("registration", ({ value }) => {
+    PushNotifications.addListener("registration", async ({ value }) => {
       write(value);
-      authApi.registerPush(value, nativeRinging()).catch(() => {
+      authApi.registerPush(value, nativeRinging(), await supportsNativeMessages()).catch(() => {
         /* retried on the next launch */
       });
     }),
