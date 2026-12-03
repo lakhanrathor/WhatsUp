@@ -141,6 +141,19 @@ export function ChatProvider({ children }) {
    * whole list — which used to happen on every single message. Returns false if
    * the chat isn't known locally, so the caller can fall back to a full reload.
    */
+  /* Back to the app (or tab) with a chat open: what arrived meanwhile is now seen.
+     The server ignores this when nothing is unread. */
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onVisible = () => {
+      if (!document.hidden && activeChatIdRef.current) {
+        socket.emit("message-read", { chatId: activeChatIdRef.current });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [socket]);
+
   const patchChatRow = useCallback(
     (chatId, { preview, bumpUnread = false, clearUnread = false }) => {
       if (!chatsRef.current.some((chat) => sameId(chat, chatId))) return false;
@@ -718,8 +731,9 @@ export function ChatProvider({ children }) {
           return false;
         }
 
-        // The server never sees the text, so put it back for local rendering.
-        const confirmed = { ...saved, text, decrypted: true };
+        /* The server never sees the text, so put it back for local rendering. The
+           server's quote is still encrypted; keep the one we already decrypted. */
+        const confirmed = { ...saved, text, decrypted: true, replyTo: stagedReply || saved.replyTo };
 
         /* The sender already holds the file in the clear — hand it to the cache
            so their own bubble doesn't re-download and re-decrypt what it just
@@ -1228,6 +1242,10 @@ export function ChatProvider({ children }) {
       };
 
       if (isActive) insertMessage(message, { replyToId: data.replyToId });
+      // It's on screen right now, so it's been seen: blue ticks for the sender immediately.
+      if (isActive && !isMine && !document.hidden) {
+        socket.emit("message-read", { chatId: incomingChatId });
+      }
 
       if (!isMine && (!isActive || document.hidden)) {
         const senderName = data.sender || "New message";

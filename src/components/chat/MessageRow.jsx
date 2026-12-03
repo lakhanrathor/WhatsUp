@@ -2,7 +2,7 @@ import { memo, useRef } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import MessageAttachment from "./MessageAttachment";
-import { hasAttachment } from "../../lib/attachments";
+import { attachmentLabel, hasAttachment } from "../../lib/attachments";
 import { isEmojiOnly } from "../../lib/emoji";
 import { useStickers } from "../../context/StickerContext";
 import { hasPhoto, usePhotoViewer } from "../../context/PhotoViewerContext";
@@ -352,10 +352,12 @@ function MessageRow({
                   : message.replyTo.senderId?.username || "Unknown"}
               </span>
               <span className="bubble__quote-text">
-                {message.replyTo.decryptError || !message.replyTo.text ? (
+                {/* A quoted photo or file has no text of its own: name the attachment. */}
+                {message.replyTo.decryptError ||
+                !(message.replyTo.text || attachmentLabel(message.replyTo)) ? (
                   <em>Message unavailable</em>
                 ) : (
-                  message.replyTo.text
+                  message.replyTo.text || attachmentLabel(message.replyTo)
                 )}
               </span>
             </button>

@@ -51,6 +51,7 @@ export function attachmentLabel(message) {
   if (!message?.attachmentUrl) return "";
   if (message.attachmentKind === "image") return "📷 Photo";
   if (message.attachmentKind === "video") return "🎬 Video";
+  if (message.attachmentKind === "sticker") return "Sticker";
   return `📄 ${message.attachmentFileName || "Document"}`;
 }
 
