@@ -4,9 +4,17 @@ require("mongoose");
 const userSchema =
 new mongoose.Schema({
 
+    /** Unique, ignoring case (see the index below): it's how people find and tell each other apart. */
     username:{
         type:String,
         required:true
+    },
+
+    /** Short status shown under the name, like WhatsApp's About. */
+    about:{
+        type:String,
+        default:"",
+        maxlength:140
     },
 
     email:{
@@ -133,6 +141,12 @@ new mongoose.Schema({
     }
 
 });
+
+/** Case-insensitive collation, shared by the index and every uniqueness check. */
+userSchema.statics.USERNAME_COLLATION = { locale: "en", strength: 2 };
+
+// Can't be built while duplicates exist; lib/migrations.js renames them first, then builds it.
+userSchema.index({ username: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
 
 module.exports =
 mongoose.model(

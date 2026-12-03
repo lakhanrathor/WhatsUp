@@ -27,6 +27,7 @@ const stickerRoutes = require("./routes/stickerRoutes");
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
+const { runMigrations } = require("./lib/migrations");
 
 const app = express();
 const server = http.createServer(app);
@@ -320,6 +321,7 @@ async function connectToMongo() {
     await mongoose.connect(uri, MONGO_OPTIONS);
     dbAttempt = 0;
     console.log("MongoDB connected");
+    runMigrations(); // e.g. make older duplicate usernames unique, then build the index
   } catch (error) {
     dbAttempt += 1;
     const delay = Math.min(30000, 2000 * dbAttempt);

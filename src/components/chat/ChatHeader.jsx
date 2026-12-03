@@ -329,7 +329,7 @@ export default function ChatHeader({
                 </MenuItem>
               </>
             ) : (
-              <MenuLabel>{partner?.email || "Direct message"}</MenuLabel>
+              <MenuLabel>{partner?.about || "Direct message"}</MenuLabel>
             )}
 
             <MenuItem

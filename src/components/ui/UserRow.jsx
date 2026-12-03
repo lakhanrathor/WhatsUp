@@ -74,7 +74,7 @@ export default function UserRow({
           {user.username}
           {badge}
         </span>
-        <span className="user-row__meta">{subtitle ?? user.email}</span>
+        <span className="user-row__meta">{subtitle ?? user.about}</span>
       </span>
 
       {action}

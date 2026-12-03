@@ -150,7 +150,7 @@ export default function GroupInfoModal({
               user={member}
               viewPhoto
               presence={isOnline(member._id)}
-              subtitle={sameId(member, user.id) ? "You" : member.email}
+              subtitle={sameId(member, user.id) ? "You" : member.about}
               badge={
                 sameId(member, activeChat.admin) ? (
                   <span className="badge badge--brand">

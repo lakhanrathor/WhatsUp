@@ -41,7 +41,8 @@ const notYou = (res) => res.status(403).json({ message: "You can only act as you
 /* ------------------------------ helpers -------------------------------- */
 
 /** publicKey travels with members so senders can address envelopes to them. */
-const MEMBER_FIELDS = "username email profilePic publicKey";
+/** Never other people's email: it stays private to its owner. */
+const MEMBER_FIELDS = "username about profilePic publicKey";
 
 /** Default and maximum number of messages returned per page. */
 const PAGE_SIZE = 50;

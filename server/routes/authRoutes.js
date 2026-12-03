@@ -21,6 +21,30 @@ const isBase64 = (value, min = 16, max = 4096) =>
 
 /* =====================  email ownership verification  ==================== */
 
+/* ---- Usernames: unique (ignoring case), so people can tell accounts apart ---- */
+
+const USERNAME_CHARS = /^[\p{L}\p{N}_. ]+$/u; // letters in any language, digits, _ . and spaces
+
+/** { value } when usable, else { problem, status }. exceptUserId: your own current name is fine. */
+async function checkUsername(raw, exceptUserId) {
+  const value = String(raw || "").trim().replace(/\s+/g, " ");
+  if (value.length < 2 || value.length > 30) {
+    return { problem: "Usernames are 2 to 30 characters.", status: 400 };
+  }
+  if (!USERNAME_CHARS.test(value)) {
+    return { problem: "Use letters, numbers, spaces, dots and underscores only.", status: 400 };
+  }
+  const taken = await User.exists({
+    username: value,
+    ...(exceptUserId ? { _id: { $ne: exceptUserId } } : {}),
+  }).collation(User.USERNAME_COLLATION);
+  if (taken) return { problem: `"${value}" is taken. Try another username.`, status: 409 };
+  return { value };
+}
+
+/** The unique index can still catch a race between the check and the save. */
+const isDuplicateUsername = (error) => error?.code === 11000 && /username/.test(String(error.message));
+
 const CODE_TTL_MS = 10 * 60 * 1000; // how long a code stays usable
 const RESEND_COOLDOWN_MS = 60 * 1000; // between two emails to one address
 const SEND_WINDOW_MS = 60 * 60 * 1000; // window the send cap applies over
@@ -76,6 +100,9 @@ router.post("/request-code", async (req, res) => {
     if (!EMAIL_RE.test(email)) {
       return res.status(400).json({ message: "Enter a valid email address." });
     }
+
+    const name = await checkUsername(username);
+    if (name.problem) return res.status(name.status).json({ message: name.problem });
 
     const status = mailerStatus();
     if (!status.ready) return res.status(503).json({ message: status.problem });
@@ -346,6 +373,8 @@ router.post("/signup", async (req, res) => {
     if (!username?.trim() || !email?.trim()) {
       return res.status(400).json({ message: "Username and email are required." });
     }
+    const name = await checkUsername(username);
+    if (name.problem) return res.status(name.status).json({ message: name.problem });
 
     if (usingDerivedCredential) {
       const problem = validateAuthCredential({ authSalt, authSecret, authIterations });
@@ -383,7 +412,7 @@ router.post("/signup", async (req, res) => {
     );
 
     const user = new User({
-      username: username.trim(),
+      username: name.value,
       email: normalizedEmail,
       password: hashedPassword,
       emailVerifiedAt: new Date(),
@@ -404,7 +433,14 @@ router.post("/signup", async (req, res) => {
       applyKeyBundle(user, keyBundle);
     }
 
-    await user.save();
+    try {
+      await user.save();
+    } catch (error) {
+      if (isDuplicateUsername(error)) {
+        return res.status(409).json({ message: `"${name.value}" is taken. Try another username.` });
+      }
+      throw error;
+    }
 
     return res.status(201).json({
       message: "User registered",
@@ -469,6 +505,7 @@ router.post("/login", async (req, res) => {
       userId: user._id,
       username: user.username,
       email: user.email,
+      about: user.about || "",
       profilePic: user.profilePic,
       // Sealed with the user's password — only their browser can open it.
       keyBundle: serializeKeyBundle(user),
@@ -600,7 +637,7 @@ router.get("/search/:name", requireAuth, async (req, res) => {
     const safe = term.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
     const users = await User.find({ username: { $regex: safe, $options: "i" } })
-      .select("_id username email profilePic publicKey")
+      .select("_id username about profilePic publicKey")
       .limit(25);
 
     return res.json(users);
@@ -610,6 +647,47 @@ router.get("/search/:name", requireAuth, async (req, res) => {
 });
 
 /* --------------------------- profile picture ---------------------------- */
+
+/* ------------------------------- profile -------------------------------- */
+
+/** Change your username and/or About. Email isn't editable here: it's how you sign in. */
+router.put("/profile", requireAuth, async (req, res) => {
+  try {
+    const update = {};
+    if (req.body?.username !== undefined) {
+      const name = await checkUsername(req.body.username, req.userId);
+      if (name.problem) return res.status(name.status).json({ message: name.problem });
+      update.username = name.value;
+    }
+    if (req.body?.about !== undefined) {
+      const about = String(req.body.about || "").trim().replace(/\s+/g, " ");
+      if (about.length > 140) return res.status(400).json({ message: "About is at most 140 characters." });
+      update.about = about;
+    }
+
+    const user = await User.findByIdAndUpdate(req.userId, { $set: update }, { new: true }).select(
+      "username about email profilePic"
+    );
+    if (!user) return res.status(404).json({ message: "User not found." });
+    return res.json({ username: user.username, about: user.about, email: user.email, profilePic: user.profilePic });
+  } catch (error) {
+    if (isDuplicateUsername(error)) {
+      return res.status(409).json({ message: "That username was just taken. Try another." });
+    }
+    return fail(res, error);
+  }
+});
+
+/** Remove the profile photo: back to the default (initials). */
+router.delete("/profile-pic", requireAuth, async (req, res) => {
+  try {
+    const defaultPic = User.schema.path("profilePic").defaultValue;
+    await User.updateOne({ _id: req.userId }, { $set: { profilePic: defaultPic } });
+    return res.json({ success: true, profilePic: defaultPic });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
 // requireAuth runs before the upload, so anonymous requests never reach Cloudinary.
 router.post("/upload-profile", requireAuth, upload.single("profilePic"), async (req, res) => {

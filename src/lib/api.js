@@ -165,6 +165,10 @@ export const authApi = {
     api.post("/auth/push-token", { token, ringing: Boolean(ringing) }, { idempotent: true }),
   unregisterPush: (token) => api.del("/auth/push-token", { token }),
 
+  /** { username?, about? } -> { username, about, email, profilePic }. 409 when the username is taken. */
+  updateProfile: (changes) => api.put("/auth/profile", changes),
+  removeProfilePic: () => api.del("/auth/profile-pic"),
+
   uploadProfilePic: (userId, file) => {
     const form = new FormData();
     form.append("profilePic", file);

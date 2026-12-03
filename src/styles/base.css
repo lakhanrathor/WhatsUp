@@ -335,6 +335,32 @@ hr {
   letter-spacing: 0.01em;
 }
 
+.field__hint {
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+/* ---- Profile (ProfileModal) ---- */
+.profile-photo {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--sp-3);
+}
+
+.profile-photo__actions {
+  display: flex;
+  gap: var(--sp-2);
+}
+
+.profile-email {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-2);
+  color: var(--text-2);
+  word-break: break-all;
+}
+
 .input {
   width: 100%;
   height: 44px;

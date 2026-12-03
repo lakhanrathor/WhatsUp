@@ -86,7 +86,7 @@ async function processScheduledMessages(io) {
 
       const created = await Message.findById(message._id).populate(
         "senderId",
-        "username email profilePic"
+        "username profilePic"
       );
 
       broadcastMessage(io, chat, created, created.senderId);

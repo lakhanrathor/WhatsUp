@@ -1,0 +1,223 @@
+import { useEffect, useRef, useState } from "react";
+import Modal from "../ui/Modal";
+import Avatar from "../ui/Avatar";
+import Icon from "../ui/Icon";
+import ImageCropModal from "./ImageCropModal";
+import { useAuth } from "../../context/AuthContext";
+import { useDialog } from "../../context/DialogContext";
+import { hasPhoto } from "../../context/PhotoViewerContext";
+import { useToast } from "../../context/ToastContext";
+import { authApi } from "../../lib/api";
+
+const MAX_BYTES = 5 * 1024 * 1024;
+const ABOUT_MAX = 140;
+
+/**
+ * Your profile: photo (change or remove), unique username, About, and your email,
+ * which only you see — other people never receive it.
+ */
+export default function ProfileModal({ open, onClose }) {
+  const { user, updateUser } = useAuth();
+  const toast = useToast();
+  const dialog = useDialog();
+
+  const fileRef = useRef(null);
+  /** The picked file, held while the user frames it in the cropper. */
+  const [pending, setPending] = useState(null);
+  const [uploading, setUploading] = useState(false);
+
+  const [username, setUsername] = useState(user.username);
+  const [about, setAbout] = useState(user.about || "");
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+
+  // Start from the saved values each time it opens.
+  useEffect(() => {
+    if (!open) return;
+    setUsername(user.username);
+    setAbout(user.about || "");
+    setError("");
+  }, [open, user.username, user.about]);
+
+  const pickFile = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Unsupported file", "Choose a JPG, PNG or WebP image.");
+      return;
+    }
+    if (file.size > MAX_BYTES) {
+      toast.error("Image too large", "Pick an image under 5 MB.");
+      return;
+    }
+    setPending(file); // nothing is uploaded until the crop is confirmed
+  };
+
+  const uploadCropped = async (cropped) => {
+    setUploading(true);
+    try {
+      const data = await authApi.uploadProfilePic(user.id, cropped);
+      if (!data?.profilePic) throw new Error("The server didn't return an image URL.");
+      updateUser({ profilePic: data.profilePic });
+      setPending(null);
+      toast.success("Profile photo updated");
+    } catch (uploadError) {
+      toast.error("Upload failed", uploadError.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const removePhoto = async () => {
+    const ok = await dialog.confirm({
+      title: "Remove profile photo?",
+      message: "People will see your initials instead.",
+      confirmLabel: "Remove",
+      tone: "danger",
+      icon: "trash",
+    });
+    if (!ok) return;
+    setUploading(true);
+    try {
+      const data = await authApi.removeProfilePic();
+      updateUser({ profilePic: data.profilePic });
+      toast.success("Profile photo removed");
+    } catch (removeError) {
+      toast.error("Couldn't remove photo", removeError.message);
+    } finally {
+      setUploading(false);
+    }
+  };
+
+  const save = async () => {
+    const changes = {};
+    if (username.trim() !== user.username) changes.username = username;
+    if (about.trim() !== (user.about || "")) changes.about = about;
+    if (!Object.keys(changes).length) {
+      onClose();
+      return;
+    }
+    setSaving(true);
+    setError("");
+    try {
+      const data = await authApi.updateProfile(changes);
+      updateUser({ username: data.username, about: data.about });
+      toast.success("Profile updated");
+      onClose();
+    } catch (saveError) {
+      setError(saveError.message); // e.g. the username is taken
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <>
+      <Modal
+        open={open}
+        onClose={onClose}
+        title="Profile"
+        desc="How people see you on WhatsUp."
+        icon="user"
+        width="440px"
+        footer={
+          <>
+            <button type="button" className="btn btn--secondary" onClick={onClose}>
+              Cancel
+            </button>
+            <button type="button" className="btn btn--primary" onClick={save} disabled={saving || !username.trim()}>
+              {saving ? <span className="spinner" /> : <Icon name="check" size={16} />}
+              Save
+            </button>
+          </>
+        }
+      >
+        <div className="profile-photo">
+          <Avatar name={user.username} src={user.profilePic} seed={user.id} size={96} />
+          <div className="profile-photo__actions">
+            <button
+              type="button"
+              className="btn btn--sm btn--secondary"
+              onClick={() => fileRef.current?.click()}
+              disabled={uploading}
+            >
+              {uploading ? <span className="spinner" /> : <Icon name="camera" size={14} />}
+              {hasPhoto(user.profilePic) ? "Change photo" : "Add photo"}
+            </button>
+            {hasPhoto(user.profilePic) && (
+              <button type="button" className="btn btn--sm btn--danger-soft" onClick={removePhoto} disabled={uploading}>
+                <Icon name="trash" size={14} />
+                Remove
+              </button>
+            )}
+          </div>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={pickFile}
+            className="sr-only"
+            tabIndex={-1}
+          />
+        </div>
+
+        <div className="field">
+          <label className="field__label" htmlFor="profile-username">
+            Username
+          </label>
+          <input
+            id="profile-username"
+            className="input"
+            value={username}
+            maxLength={30}
+            autoComplete="off"
+            onChange={(event) => setUsername(event.target.value)}
+          />
+          <span className="field__hint">Unique. People find you by this name.</span>
+        </div>
+
+        <div className="field">
+          <label className="field__label" htmlFor="profile-about">
+            About
+          </label>
+          <input
+            id="profile-about"
+            className="input"
+            value={about}
+            maxLength={ABOUT_MAX}
+            placeholder="Hey there! I'm using WhatsUp."
+            onChange={(event) => setAbout(event.target.value)}
+          />
+          <span className="field__hint">
+            {about.length}/{ABOUT_MAX}
+          </span>
+        </div>
+
+        <div className="field">
+          <span className="field__label">Email</span>
+          <span className="profile-email">
+            <Icon name="lock" size={13} />
+            {user.email}
+          </span>
+          <span className="field__hint">Only you can see this. It's used to sign in.</span>
+        </div>
+
+        {error && (
+          <div className="auth__error" role="alert">
+            <Icon name="alert" size={15} />
+            {error}
+          </div>
+        )}
+      </Modal>
+
+      <ImageCropModal
+        open={Boolean(pending)}
+        file={pending}
+        busy={uploading}
+        onClose={() => setPending(null)}
+        onConfirm={uploadCropped}
+      />
+    </>
+  );
+}

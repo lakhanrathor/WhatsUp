@@ -27,6 +27,7 @@ const KEYS = {
   userId: "whatsup:userId",
   username: "whatsup:username",
   email: "whatsup:email",
+  about: "whatsup:about",
   profilePic: "whatsup:profilePic",
 };
 
@@ -51,6 +52,7 @@ function readStoredUser() {
       id: userId,
       username: localStorage.getItem(KEYS.username) || "User",
       email: localStorage.getItem(KEYS.email) || "",
+      about: localStorage.getItem(KEYS.about) || "",
       profilePic: localStorage.getItem(KEYS.profilePic) || "",
     };
   } catch {
@@ -68,6 +70,7 @@ function persist(user) {
     localStorage.setItem(KEYS.userId, user.id);
     localStorage.setItem(KEYS.username, user.username);
     localStorage.setItem(KEYS.email, user.email || "");
+    localStorage.setItem(KEYS.about, user.about || "");
     localStorage.setItem(KEYS.profilePic, user.profilePic || "");
   } catch {
     /* storage unavailable — session stays in memory only */
@@ -198,6 +201,7 @@ export function AuthProvider({ children }) {
         id: String(data.userId),
         username: data.username,
         email: data.email,
+        about: data.about || "",
         profilePic: data.profilePic || "",
       };
 
@@ -246,14 +250,16 @@ export function AuthProvider({ children }) {
     clearKeys();
   }, []);
 
-  const updateProfilePic = useCallback((profilePic) => {
+  /** Merge saved profile changes (username, about, profilePic) into the session. */
+  const updateUser = useCallback((patch) => {
     setUser((current) => {
       if (!current) return current;
-      const next = { ...current, profilePic };
+      const next = { ...current, ...patch };
       persist(next);
       return next;
     });
   }, []);
+  const updateProfilePic = useCallback((profilePic) => updateUser({ profilePic }), [updateUser]);
 
   /** Re-unlock after a reload when the key isn't in this browser's storage. */
   const unlockKeys = useCallback(
@@ -340,6 +346,7 @@ export function AuthProvider({ children }) {
       signup,
       logout,
       updateProfilePic,
+      updateUser,
       /* encryption */
       encryption: {
         status: keyState.status,
@@ -351,7 +358,7 @@ export function AuthProvider({ children }) {
       unlockKeys,
       getKeys,
     }),
-    [user, login, signup, logout, updateProfilePic, keyState, fingerprint, unlockKeys, getKeys]
+    [user, login, signup, logout, updateProfilePic, updateUser, keyState, fingerprint, unlockKeys, getKeys]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

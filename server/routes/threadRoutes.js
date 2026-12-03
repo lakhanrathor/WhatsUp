@@ -17,7 +17,7 @@ const requireAuth = require("../middleware/auth");
 const router = express.Router();
 
 /** Participants travel with their public keys so replies can be sealed. */
-const PARTICIPANT_FIELDS = "username email profilePic publicKey";
+const PARTICIPANT_FIELDS = "username about profilePic publicKey"; // never email: private to its owner
 
 /* Every thread route acts as the signed-in user (req.userId). */
 router.use(requireAuth);
@@ -184,8 +184,8 @@ router.get("/messages/:threadId", async (req, res) => {
       .populate({
         path: "parentMessage",
         populate: [
-          { path: "visibleTo", select: "username email profilePic publicKey" },
-          { path: "senderId", select: "username email profilePic publicKey" },
+          { path: "visibleTo", select: "username about profilePic publicKey" },
+          { path: "senderId", select: "username about profilePic publicKey" },
         ],
       });
 
