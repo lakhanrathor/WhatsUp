@@ -178,6 +178,8 @@ export const authApi = {
   /** { username?, about? } -> { username, about, email, profilePic }. 409 when the username is taken. */
   updateProfile: (changes) => api.put("/auth/profile", changes),
   removeProfilePic: () => api.del("/auth/profile-pic"),
+  /** Permanent. `credential` is what sign-in sends: { authSecret } or { password }. */
+  deleteAccount: (credential) => api.del("/auth/account", credential),
 
   uploadProfilePic: (userId, file) => {
     const form = new FormData();

@@ -5,6 +5,8 @@ const jwt = require("jsonwebtoken");
 
 const User = require("../models/User");
 const EmailVerification = require("../models/EmailVerification");
+const LoginThrottle = require("../models/LoginThrottle");
+const { deleteAccount } = require("../lib/accountDeletion");
 const upload = require("../middleware/upload");
 const requireAuth = require("../middleware/auth");
 const { forgetSessionCache } = requireAuth;
@@ -511,6 +513,7 @@ router.post("/reset-password", async (req, res) => {
     user.messageTokens = [];
     await user.save();
     forgetSessionCache(String(user._id));
+    await LoginThrottle.deleteOne({ email }); // the owner proved it by email: lift any sign-in lock
 
     return res.json({ reset: true });
   } catch (error) {
@@ -519,6 +522,32 @@ router.post("/reset-password", async (req, res) => {
 });
 
 /* --------------------------------- login -------------------------------- */
+
+/* ---- Wrong-password limit: per email, so guessing a password is impractical ---- */
+const MAX_LOGIN_FAILURES = 5;
+const LOGIN_LOCK_MS = 24 * 60 * 60 * 1000;
+const LOCKED_MESSAGE =
+  "Too many wrong passwords. Try again after 24 hours, or reset your password with \"Forgot password?\".";
+
+async function loginLock(email) {
+  const record = await LoginThrottle.findOne({ email }).lean();
+  return record?.lockedUntil && record.lockedUntil.getTime() > Date.now() ? record.lockedUntil : null;
+}
+
+/** Count a wrong password; the last allowed one locks the address for 24 hours. */
+async function recordLoginFailure(email) {
+  const record = await LoginThrottle.findOneAndUpdate(
+    { email },
+    { $inc: { failures: 1 }, $set: { expireAt: new Date(Date.now() + LOGIN_LOCK_MS) } },
+    { upsert: true, new: true }
+  );
+  if (record.failures >= MAX_LOGIN_FAILURES) {
+    const lockedUntil = new Date(Date.now() + LOGIN_LOCK_MS);
+    await LoginThrottle.updateOne({ email }, { $set: { lockedUntil, expireAt: lockedUntil } });
+    return { lockedUntil };
+  }
+  return { left: MAX_LOGIN_FAILURES - record.failures };
+}
 
 router.post("/login", async (req, res) => {
   try {
@@ -532,17 +561,30 @@ router.post("/login", async (req, res) => {
       return res.status(400).json({ message: "Email and password are required." });
     }
 
-    const user = await User.findOne({ email: email.trim().toLowerCase() }).select(
-      `${KEY_FIELDS} ${AUTH_FIELDS}`
-    );
-    if (!user) {
-      return res.status(400).json({ message: "No account found with that email." });
+    const normalizedEmail = email.trim().toLowerCase();
+    const lockedUntil = await loginLock(normalizedEmail);
+    if (lockedUntil) {
+      res.set("Retry-After", String(Math.ceil((lockedUntil.getTime() - Date.now()) / 1000)));
+      return res.status(429).json({ message: LOCKED_MESSAGE, lockedUntil });
     }
 
-    const isMatch = await bcrypt.compare(credential, user.password);
-    if (!isMatch) {
-      return res.status(400).json({ message: "That password is incorrect." });
+    const user = await User.findOne({ email: normalizedEmail }).select(`${KEY_FIELDS} ${AUTH_FIELDS}`);
+    // Product choice: say plainly that there's no account (this reveals who's registered).
+    // Only wrong passwords on real accounts count toward the lock.
+    if (!user) {
+      return res.status(404).json({ message: "No account with this email. Create an account first.", noAccount: true });
     }
+    if (!(await bcrypt.compare(credential, user.password))) {
+      const result = await recordLoginFailure(normalizedEmail);
+      if (result.lockedUntil) return res.status(429).json({ message: LOCKED_MESSAGE, lockedUntil: result.lockedUntil });
+      return res.status(400).json({
+        message:
+          result.left <= 2
+            ? `That password is incorrect. ${result.left} ${result.left === 1 ? "try" : "tries"} left before sign-in is locked for 24 hours.`
+            : "That password is incorrect.",
+      });
+    }
+    await LoginThrottle.deleteOne({ email: normalizedEmail }); // a correct password resets the count
 
     /**
      * Transparent upgrade: a legacy account just proved itself with the raw
@@ -743,6 +785,35 @@ router.put("/profile", requireAuth, async (req, res) => {
     if (isDuplicateUsername(error)) {
       return res.status(409).json({ message: "That username was just taken. Try another." });
     }
+    return fail(res, error);
+  }
+});
+
+/**
+ * Permanently delete your account and everything tied to it. Needs your password
+ * (as at sign-in), so an unlocked phone isn't enough; wrong passwords count
+ * toward the same 24-hour lock as sign-in.
+ */
+router.delete("/account", requireAuth, async (req, res) => {
+  try {
+    const credential = req.body?.authSecret || req.body?.password;
+    if (!credential) return res.status(400).json({ message: "Enter your password to delete your account." });
+
+    const user = await User.findById(req.userId).select("email password");
+    if (!user) return res.status(404).json({ message: "Account not found." });
+    if (await loginLock(user.email)) return res.status(429).json({ message: LOCKED_MESSAGE });
+
+    if (!(await bcrypt.compare(credential, user.password))) {
+      const result = await recordLoginFailure(user.email);
+      return res
+        .status(result.lockedUntil ? 429 : 403)
+        .json({ message: result.lockedUntil ? LOCKED_MESSAGE : "That password is incorrect." });
+    }
+
+    await deleteAccount(req.app.get("io"), req.userId);
+    forgetSessionCache(req.userId);
+    return res.json({ deleted: true });
+  } catch (error) {
     return fail(res, error);
   }
 });

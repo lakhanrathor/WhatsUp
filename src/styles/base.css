@@ -730,3 +730,8 @@ hr {
     scroll-behavior: auto !important;
   }
 }
+
+.profile-danger {
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--border);
+}

@@ -258,6 +258,17 @@ export function AuthProvider({ children }) {
     return authApi.resetPassword(payload);
   }, []);
 
+  /** Permanently delete this account (password checked like sign-in), then sign out here. */
+  const deleteAccount = useCallback(
+    async (password) => {
+      const { authSecret, password: raw } = await buildLoginPayload(user.email, password);
+      await authApi.deleteAccount(authSecret ? { authSecret } : { password: raw });
+      logoutRef.current();
+    },
+    [user?.email, buildLoginPayload]
+  );
+
+  const logoutRef = useRef(null);
   const logout = useCallback(() => {
     stopPush(); // before persist(null): the request still needs this session's token
     clearCallAuth();
@@ -267,6 +278,7 @@ export function AuthProvider({ children }) {
     setFingerprint("");
     clearKeys();
   }, []);
+  logoutRef.current = logout;
 
   /** Merge saved profile changes (username, about, profilePic) into the session. */
   const updateUser = useCallback((patch) => {
@@ -366,6 +378,7 @@ export function AuthProvider({ children }) {
       updateProfilePic,
       updateUser,
       resetPassword,
+      deleteAccount,
       /* encryption */
       encryption: {
         status: keyState.status,
@@ -377,7 +390,7 @@ export function AuthProvider({ children }) {
       unlockKeys,
       getKeys,
     }),
-    [user, login, signup, logout, updateProfilePic, updateUser, resetPassword, keyState, fingerprint, unlockKeys, getKeys]
+    [user, login, signup, logout, updateProfilePic, updateUser, resetPassword, deleteAccount, keyState, fingerprint, unlockKeys, getKeys]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

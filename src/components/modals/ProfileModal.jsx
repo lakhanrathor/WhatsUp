@@ -3,6 +3,7 @@ import Modal from "../ui/Modal";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import ImageCropModal from "./ImageCropModal";
+import PasswordField from "../auth/PasswordField";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
 import { hasPhoto } from "../../context/PhotoViewerContext";
@@ -17,7 +18,7 @@ const ABOUT_MAX = 140;
  * which only you see — other people never receive it.
  */
 export default function ProfileModal({ open, onClose }) {
-  const { user, updateUser } = useAuth();
+  const { user, updateUser, deleteAccount } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
 
@@ -31,13 +32,46 @@ export default function ProfileModal({ open, onClose }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deletePassword, setDeletePassword] = useState("");
+  const [deleting, setDeleting] = useState(false);
+
   // Start from the saved values each time it opens.
   useEffect(() => {
-    if (!open) return;
+    if (!open || !user) return;
     setUsername(user.username);
     setAbout(user.about || "");
     setError("");
-  }, [open, user.username, user.about]);
+    setDeleteOpen(false);
+    setDeletePassword("");
+  }, [open, user?.username, user?.about]);
+
+  const confirmDelete = async () => {
+    if (!deletePassword) {
+      setError("Enter your password to delete your account.");
+      return;
+    }
+    const ok = await dialog.confirm({
+      title: "Delete your account forever?",
+      message:
+        "Your account, your one-to-one chats and everything you've sent will be deleted, and you'll leave all groups. This can't be undone.",
+      confirmLabel: "Delete forever",
+      tone: "danger",
+      icon: "trash",
+    });
+    if (!ok) return;
+    setDeleting(true);
+    setError("");
+    try {
+      await deleteAccount(deletePassword); // signs out on success
+      toast.success("Account deleted", "To use WhatsUp again, create a new account.");
+    } catch (deleteError) {
+      setError(deleteError.message); // e.g. wrong password
+      setDeleting(false);
+    }
+  };
+
+  if (!user) return null; // signed out (e.g. just deleted the account)
 
   const pickFile = (event) => {
     const file = event.target.files?.[0];
@@ -201,6 +235,41 @@ export default function ProfileModal({ open, onClose }) {
             {user.email}
           </span>
           <span className="field__hint">Only you can see this. It's used to sign in.</span>
+        </div>
+
+        <div className="field profile-danger">
+          {!deleteOpen ? (
+            <button type="button" className="btn btn--sm btn--danger-soft" onClick={() => setDeleteOpen(true)}>
+              <Icon name="trash" size={14} />
+              Delete account
+            </button>
+          ) : (
+            <>
+              <span className="field__label">Delete account</span>
+              <span className="field__hint">
+                Permanently deletes your account, your one-to-one chats and everything you've sent, and removes
+                you from groups. It can't be undone; to use WhatsUp again you'd create a new account.
+              </span>
+              <PasswordField
+                id="delete-password"
+                value={deletePassword}
+                onChange={setDeletePassword}
+                label="Your password"
+                placeholder="Enter your password to confirm"
+                autoComplete="current-password"
+                onEnter={confirmDelete}
+              />
+              <div className="profile-photo__actions">
+                <button type="button" className="btn btn--sm btn--secondary" onClick={() => setDeleteOpen(false)} disabled={deleting}>
+                  Keep my account
+                </button>
+                <button type="button" className="btn btn--sm btn--danger" onClick={confirmDelete} disabled={deleting}>
+                  {deleting ? <span className="spinner" /> : <Icon name="trash" size={14} />}
+                  Delete forever
+                </button>
+              </div>
+            </>
+          )}
         </div>
 
         {error && (
