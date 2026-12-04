@@ -8,11 +8,11 @@ const path = require("path");
 const compression = require("compression");
 const cors = require("cors");
 const express = require("express");
-const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 const { Server } = require("socket.io");
 
 const requireAuth = require("./middleware/auth");
+const { sessionUserId } = requireAuth;
 const Chat = require("./models/Chat");
 const Thread = require("./models/Thread");
 const { mailerStatus } = require("./lib/mailer");
@@ -391,13 +391,14 @@ io.use((socket, next) => {
 
   if (!token) return next(new Error("unauthorised"));
 
-  try {
-    const claims = jwt.verify(token, process.env.JWT_SECRET);
-    socket.data.userId = String(claims.id);
-    return next();
-  } catch {
-    return next(new Error("unauthorised"));
-  }
+  // Same rules as requireAuth: a login session issued after the last password reset.
+  sessionUserId(token)
+    .then((userId) => {
+      if (!userId) return next(new Error("unauthorised"));
+      socket.data.userId = userId;
+      return next();
+    })
+    .catch(() => next(new Error("unauthorised")));
 });
 
 io.on("connection", (socket) => {

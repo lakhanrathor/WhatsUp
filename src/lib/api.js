@@ -169,6 +169,12 @@ export const authApi = {
     ),
   unregisterPush: (token) => api.del("/auth/push-token", { token }),
 
+  /* --- forgot password: code -> verify -> new password --- */
+  /** Same reply whether or not the address has an account (no account guessing). */
+  requestResetCode: (email) => api.post("/auth/request-code", { email, purpose: "reset" }),
+  verifyResetCode: (email, code) => api.post("/auth/verify-code", { email, code, purpose: "reset" }),
+  resetPassword: (payload) => api.post("/auth/reset-password", payload),
+
   /** { username?, about? } -> { username, about, email, profilePic }. 409 when the username is taken. */
   updateProfile: (changes) => api.put("/auth/profile", changes),
   removeProfilePic: () => api.del("/auth/profile-pic"),

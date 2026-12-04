@@ -114,8 +114,18 @@ async function createTransport() {
 
 const BRAND = "#4f46e5";
 
-function otpHtml({ code, username, minutes }) {
+function otpHtml({ code, username, minutes, reset }) {
   const greeting = username ? `Hi ${escapeHtml(username)},` : "Hi,";
+  // A reset code needs different words, and a warning in case someone else asked for it.
+  const purposeLine = reset
+    ? "Use this code to reset your WhatsUp password."
+    : "Use this code to confirm your email address and finish creating your WhatsUp account.";
+  const ignoreLine = reset
+    ? "If you didn't ask to reset your password, ignore this email — your password stays the same, and nobody can change it without this code."
+    : "If you didn't request it, you can ignore this email — nobody can create an account with your address without this code.";
+  const footer = reset
+    ? "Sent by WhatsUp because someone asked to reset this account's password."
+    : "Sent by WhatsUp because someone entered this address at sign-up.";
 
   return `<!doctype html>
 <html>
@@ -130,8 +140,7 @@ function otpHtml({ code, username, minutes }) {
         <td style="padding:28px;">
           <p style="margin:0 0 14px;font-size:15px;">${greeting}</p>
           <p style="margin:0 0 22px;font-size:15px;line-height:1.55;">
-            Use this code to confirm your email address and finish creating your
-            WhatsUp account.
+            ${purposeLine}
           </p>
           <div style="margin:0 0 22px;padding:18px;text-align:center;background:#f4f6fb;border:1px solid #e5e9f2;border-radius:12px;">
             <span style="font-size:34px;font-weight:700;letter-spacing:10px;color:${BRAND};font-family:Consolas,Menlo,monospace;">${code}</span>
@@ -140,14 +149,13 @@ function otpHtml({ code, username, minutes }) {
             The code expires in ${minutes} minutes and can only be used once.
           </p>
           <p style="margin:0;font-size:13px;color:#515c72;line-height:1.55;">
-            If you didn't request it, you can ignore this email — nobody can create
-            an account with your address without this code.
+            ${ignoreLine}
           </p>
         </td>
       </tr>
       <tr>
         <td style="padding:16px 28px;background:#f4f6fb;font-size:12px;color:#838ea4;">
-          Sent by WhatsUp because someone entered this address at sign-up.
+          ${footer}
         </td>
       </tr>
     </table>
@@ -164,15 +172,17 @@ function escapeHtml(value) {
 }
 
 /** The same message either transport sends. */
-function buildMessage({ code, username, minutes }) {
+function buildMessage({ code, username, minutes, reset }) {
   return {
-    subject: `${code} is your WhatsUp verification code`,
+    subject: reset ? `${code} is your WhatsUp password reset code` : `${code} is your WhatsUp verification code`,
     text:
       `${username ? `Hi ${username},` : "Hi,"}\n\n` +
-      `Your WhatsUp verification code is ${code}.\n` +
+      `Your WhatsUp ${reset ? "password reset" : "verification"} code is ${code}.\n` +
       `It expires in ${minutes} minutes and can only be used once.\n\n` +
-      `If you didn't request it, you can ignore this email.\n`,
-    html: otpHtml({ code, username, minutes }),
+      (reset
+        ? `If you didn't ask to reset your password, ignore this email: your password stays the same.\n`
+        : `If you didn't request it, you can ignore this email.\n`),
+    html: otpHtml({ code, username, minutes, reset }),
   };
 }
 
@@ -267,11 +277,11 @@ async function sendViaSmtp({ to, message }) {
  * Deliver a sign-up code. Throws with a readable message so the route can pass
  * it to the browser — a rejected address is something the user must see.
  */
-async function sendVerificationCode({ to, code, username, minutes }) {
+async function sendVerificationCode({ to, code, username, minutes, reset = false }) {
   const status = mailerStatus();
   if (!status.ready) throw new Error(status.problem);
 
-  const message = buildMessage({ code, username, minutes });
+  const message = buildMessage({ code, username, minutes, reset });
 
   let transport = status.transport;
   let id;

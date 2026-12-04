@@ -20,13 +20,14 @@ export default function PasswordField({
   showMeter = false,
   hint,
   onEnter,
+  id = "password-field", // unique per field when a page has two
 }) {
   const [visible, setVisible] = useState(false);
   const score = showMeter ? passwordStrength(value) : 0;
 
   return (
     <div className="field">
-      <label className="field__label" htmlFor="password-field">
+      <label className="field__label" htmlFor={id}>
         {label}
       </label>
       <div className="input-wrap">
@@ -34,7 +35,7 @@ export default function PasswordField({
           <Icon name="key" size={16} />
         </span>
         <input
-          id="password-field"
+          id={id}
           className="input input--with-icon"
           style={{ paddingRight: 46 }}
           type={visible ? "text" : "password"}

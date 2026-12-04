@@ -11,6 +11,7 @@ import { ToastProvider } from "./context/ToastContext";
 import ChatApp from "./pages/ChatApp";
 import Login from "./pages/Login";
 import Signup from "./pages/Signup";
+import ForgotPassword from "./pages/ForgotPassword";
 
 function RequireAuth({ children }) {
   const { user } = useAuth();
@@ -48,6 +49,14 @@ export default function App() {
                     element={
                       <GuestOnly>
                         <Signup />
+                      </GuestOnly>
+                    }
+                  />
+                  <Route
+                    path="/forgot-password"
+                    element={
+                      <GuestOnly>
+                        <ForgotPassword />
                       </GuestOnly>
                     }
                   />

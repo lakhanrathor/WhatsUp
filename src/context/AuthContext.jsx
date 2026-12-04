@@ -240,6 +240,24 @@ export function AuthProvider({ children }) {
     return authApi.signup(payload);
   }, []);
 
+  /**
+   * Forgot password, last step. Needs WebCrypto: the new password never leaves the
+   * browser, and a fresh identity key is made (the old one is sealed with the
+   * forgotten password, so it's unrecoverable — old encrypted messages too).
+   */
+  const resetPassword = useCallback(async (email, password, verificationToken) => {
+    if (!isCryptoAvailable()) {
+      throw new Error("Open WhatsUp over HTTPS (or in the app) to reset your password.");
+    }
+    const payload = {
+      email,
+      verificationToken,
+      keyBundle: (await createIdentity(password)).bundle,
+      ...(await createAuthCredential(password)),
+    };
+    return authApi.resetPassword(payload);
+  }, []);
+
   const logout = useCallback(() => {
     stopPush(); // before persist(null): the request still needs this session's token
     clearCallAuth();
@@ -347,6 +365,7 @@ export function AuthProvider({ children }) {
       logout,
       updateProfilePic,
       updateUser,
+      resetPassword,
       /* encryption */
       encryption: {
         status: keyState.status,
@@ -358,7 +377,7 @@ export function AuthProvider({ children }) {
       unlockKeys,
       getKeys,
     }),
-    [user, login, signup, logout, updateProfilePic, updateUser, keyState, fingerprint, unlockKeys, getKeys]
+    [user, login, signup, logout, updateProfilePic, updateUser, resetPassword, keyState, fingerprint, unlockKeys, getKeys]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

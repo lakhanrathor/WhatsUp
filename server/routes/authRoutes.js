@@ -7,6 +7,7 @@ const User = require("../models/User");
 const EmailVerification = require("../models/EmailVerification");
 const upload = require("../middleware/upload");
 const requireAuth = require("../middleware/auth");
+const { forgetSessionCache } = requireAuth;
 const { mailerStatus, sendVerificationCode } = require("../lib/mailer");
 
 const { fail } = require("../lib/respond");
@@ -63,18 +64,19 @@ const newCode = () => String(crypto.randomInt(0, 1000000)).padStart(6, "0");
  * spent by /signup. Signed rather than stored so the code itself can be deleted
  * the moment it's used.
  */
-function issueSignupToken(email) {
-  return jwt.sign({ email, scope: "signup" }, process.env.JWT_SECRET, {
+function issueSignupToken(email, scope = "signup") {
+  return jwt.sign({ email, scope }, process.env.JWT_SECRET, {
     expiresIn: SIGNUP_TOKEN_TTL,
   });
 }
 
 /** `null` when the token really does prove ownership of `email`. */
-function signupTokenProblem(token, email) {
-  if (!token) return "Verify your email address before creating the account.";
+function signupTokenProblem(token, email, scope = "signup") {
+  if (!token) return "Verify your email address first.";
   try {
     const claims = jwt.verify(token, process.env.JWT_SECRET);
-    if (claims.scope !== "signup") return "That verification isn't valid for sign-up.";
+    // A sign-up proof can't reset a password, nor the other way round.
+    if (claims.scope !== scope) return "That verification isn't valid here. Request a new code.";
     if (normalizeEmail(claims.email) !== email) {
       return "That verification was issued for a different email address.";
     }
@@ -95,19 +97,34 @@ function signupTokenProblem(token, email) {
 router.post("/request-code", async (req, res) => {
   try {
     const email = normalizeEmail(req.body?.email);
-    const username = String(req.body?.username || "").trim();
+    const reset = req.body?.purpose === "reset"; // forgot password, else sign-up
+    let username = String(req.body?.username || "").trim();
 
     if (!EMAIL_RE.test(email)) {
       return res.status(400).json({ message: "Enter a valid email address." });
     }
 
-    const name = await checkUsername(username);
-    if (name.problem) return res.status(name.status).json({ message: name.problem });
+    /* The same answer whether or not the address has an account, so "forgot
+       password" can't be used to find out who uses WhatsUp. */
+    const sentReply = {
+      sent: true,
+      expiresIn: Math.round(CODE_TTL_MS / 1000),
+      resendIn: Math.round(RESEND_COOLDOWN_MS / 1000),
+    };
+
+    if (!reset) {
+      const name = await checkUsername(username);
+      if (name.problem) return res.status(name.status).json({ message: name.problem });
+    }
 
     const status = mailerStatus();
     if (!status.ready) return res.status(503).json({ message: status.problem });
 
-    if (await User.exists({ email })) {
+    const account = await User.findOne({ email }).select("username").lean();
+    if (reset) {
+      if (!account) return res.json(sentReply);
+      username = account.username;
+    } else if (account) {
       return res
         .status(409)
         .json({ message: "An account with that email already exists." });
@@ -148,6 +165,7 @@ router.post("/request-code", async (req, res) => {
       code,
       username,
       minutes: Math.round(CODE_TTL_MS / 60000),
+      reset,
     });
 
     const fields = {
@@ -170,11 +188,7 @@ router.post("/request-code", async (req, res) => {
       { upsert: true, setDefaultsOnInsert: true }
     );
 
-    return res.json({
-      sent: true,
-      expiresIn: Math.round(CODE_TTL_MS / 1000),
-      resendIn: Math.round(RESEND_COOLDOWN_MS / 1000),
-    });
+    return res.json(sentReply);
   } catch (error) {
     console.error("Verification email failed:", error.message);
 
@@ -233,7 +247,8 @@ router.post("/verify-code", async (req, res) => {
     /* Single use: the token below is now the only thing that counts. */
     await EmailVerification.deleteOne({ _id: record._id });
 
-    return res.json({ verified: true, verificationToken: issueSignupToken(email) });
+    const scope = req.body?.purpose === "reset" ? "reset" : "signup";
+    return res.json({ verified: true, verificationToken: issueSignupToken(email, scope) });
   } catch (error) {
     return fail(res, error);
   }
@@ -446,6 +461,58 @@ router.post("/signup", async (req, res) => {
       message: "User registered",
       encryptionReady: Boolean(keyBundle),
     });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ---------------------------- forgot password ---------------------------- */
+
+/**
+ * Step 3 of "forgot password" (after request-code and verify-code with purpose
+ * "reset"). Sets the new password credential and a NEW encryption identity: the
+ * old private key is sealed with the forgotten password, so nothing can unlock it
+ * and old encrypted messages become unreadable for this account. Every existing
+ * session is signed out (passwordChangedAt), and push tokens are dropped.
+ */
+router.post("/reset-password", async (req, res) => {
+  try {
+    const email = normalizeEmail(req.body?.email);
+    const { verificationToken, authSalt, authSecret, authIterations, authVersion, keyBundle } = req.body || {};
+
+    const unverified = signupTokenProblem(verificationToken, email, "reset");
+    if (unverified) return res.status(403).json({ message: unverified });
+
+    const problem = validateAuthCredential({ authSalt, authSecret, authIterations });
+    if (problem) return res.status(400).json({ message: problem });
+    if (keyBundle) {
+      const keyProblem = validateKeyBundle(keyBundle);
+      if (keyProblem) return res.status(400).json({ message: keyProblem });
+    }
+
+    const user = await User.findOne({ email });
+    if (!user) return res.status(404).json({ message: "No account to reset. Request a new code." });
+
+    user.password = await bcrypt.hash(authSecret, 10);
+    user.authSalt = authSalt;
+    user.authIterations = Number(authIterations);
+    user.authVersion = Number(authVersion) || 1;
+    if (keyBundle) {
+      applyKeyBundle(user, keyBundle);
+    } else {
+      // No crypto in this browser: drop the unusable old key; the next sign-in makes a new one.
+      user.publicKey = null;
+      user.encryptedPrivateKey = null;
+    }
+    // Whole seconds, like a JWT's iat: a login right after the reset (same second) stays valid.
+    user.passwordChangedAt = new Date(Math.floor(Date.now() / 1000) * 1000);
+    user.pushTokens = [];
+    user.ringTokens = [];
+    user.messageTokens = [];
+    await user.save();
+    forgetSessionCache(String(user._id));
+
+    return res.json({ reset: true });
   } catch (error) {
     return fail(res, error);
   }

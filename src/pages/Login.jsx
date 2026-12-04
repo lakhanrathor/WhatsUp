@@ -83,6 +83,9 @@ export default function Login() {
           placeholder="Your password"
           onEnter={submit}
         />
+        <Link to="/forgot-password" className="auth__forgot">
+          Forgot password?
+        </Link>
 
         <button type="submit" className="btn btn--primary btn--lg btn--block" disabled={busy}>
           {busy ? <span className="spinner" /> : <Icon name="chevronRight" size={17} />}

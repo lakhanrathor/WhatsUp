@@ -10,6 +10,12 @@ new mongoose.Schema({
         required:true
     },
 
+    /** Set by a password reset: sessions signed in before it are no longer accepted. */
+    passwordChangedAt:{
+        type:Date,
+        default:null
+    },
+
     /** Short status shown under the name, like WhatsApp's About. */
     about:{
         type:String,

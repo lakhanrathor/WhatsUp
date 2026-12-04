@@ -372,3 +372,12 @@
     font-size: var(--text-lg);
   }
 }
+
+/* "Forgot password?" under the sign-in password box */
+.auth__forgot {
+  align-self: flex-end;
+  margin-top: calc(var(--sp-2) * -1);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--brand-500);
+}
