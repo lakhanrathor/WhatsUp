@@ -22,7 +22,7 @@ import { useToast } from "../context/ToastContext";
 import { useIsMobile, useViewportHeight } from "../hooks";
 import { startPush } from "../lib/push";
 import { onCallAction, setCallAuth } from "../lib/callActions";
-import { checkForAppUpdate, snoozeAppUpdate } from "../lib/appUpdate";
+import { checkForAppUpdate } from "../lib/appUpdate";
 import { useDialog } from "../context/DialogContext";
 
 export default function ChatApp() {
@@ -93,8 +93,7 @@ export default function ChatApp() {
           cancelLabel: "Later",
         });
         // An external link: the app hands it to the browser, which downloads the APK.
-        if (ok) window.location.href = update.url;
-        else snoozeAppUpdate();
+        if (ok) window.location.href = update.url; // "Later" asks again on the next fresh open
       })
       .catch(() => {
         /* no prompt this time */
