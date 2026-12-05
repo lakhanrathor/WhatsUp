@@ -185,6 +185,48 @@
   color: var(--text-3);
 }
 
+.thread-composer__attach {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  color: var(--text-2);
+  transition: all var(--dur-fast) var(--ease);
+}
+
+.thread-composer__attach:hover:not(:disabled) {
+  background: var(--surface-2);
+  color: var(--lock-600);
+}
+
+.thread-composer__attach:disabled {
+  opacity: 0.5;
+}
+
+/* The staged photo/document, just above the thread's composer. */
+.thread-attachment {
+  margin: 0 var(--sp-4) var(--sp-2);
+}
+
+/* Photos and documents inside the narrow thread panel. */
+.thread-msg .attach--image,
+.thread-msg .attach--video {
+  margin: 2px 0;
+}
+
+.thread-msg .attach__image,
+.thread-msg .attach__video {
+  max-width: 100%;
+  max-height: 260px;
+}
+
+.thread-msg .attach--file {
+  min-width: 0;
+  max-width: 100%;
+}
+
 @media (max-width: 860px) {
   .thread-msgs {
     padding: var(--sp-3);
@@ -192,6 +234,10 @@
 
   .thread-composer {
     margin: 0 var(--sp-3) var(--sp-3);
+  }
+
+  .thread-attachment {
+    margin: 0 var(--sp-3) var(--sp-2);
   }
 }
 

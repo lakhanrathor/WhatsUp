@@ -37,6 +37,7 @@ public class CallActionsPlugin extends Plugin {
         data.put("action", intent.getStringExtra(IncomingCall.EXTRA_ACTION));
         data.put("callId", intent.getStringExtra(IncomingCall.EXTRA_CALL_ID));
         data.put("chatId", intent.getStringExtra(IncomingCall.EXTRA_CHAT_ID));
+        data.put("threadId", intent.getStringExtra(IncomingCall.EXTRA_THREAD_ID));
         intent.removeExtra(IncomingCall.EXTRA_ACTION); // don't replay it on rotation
         // Retained events reach a listener added later, so only fall back to `pending` with no plugin yet.
         if (instance != null) instance.notifyListeners("callAction", data, true);

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useChat } from "../../context/ChatContext";
 import MessageRow from "./MessageRow";
 import Icon from "../ui/Icon";
 import { dayLabel, id, isSameDay, sameId } from "../../lib/format";
@@ -45,6 +46,8 @@ export default function MessageList({
   onReply,
   onForward,
 }) {
+  /** parentMessageId -> unread private replies, for the dot on "Continue". */
+  const { unreadThreads } = useChat();
   const scrollRef = useRef(null);
   const bottomRef = useRef(null);
   const pinnedRef = useRef(true);
@@ -222,6 +225,7 @@ export default function MessageList({
                 onForward={onForward}
                 onJumpToQuoted={jumpToQuoted}
                 highlighted={highlighted === id(message)}
+                threadUnread={unreadThreads?.[id(message)] || 0}
               />
             </div>
           );

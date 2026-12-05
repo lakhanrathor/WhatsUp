@@ -256,6 +256,8 @@ export const threadApi = {
   /** `body` is either { text } or a sealed payload. */
   send: (threadId, senderId, body) =>
     api.post("/thread/send-message", { threadId, senderId, ...body }),
+  /** [{ parentMessageId, threadId, unread }] for one chat's private replies you haven't read. */
+  unread: (chatId) => api.get(`/thread/unread/${chatId}`),
 };
 
 /* ==========================  Scheduled  ================================= */

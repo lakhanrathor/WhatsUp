@@ -76,6 +76,7 @@ function MessageRow({
   onForward: forwardMessage,
   onJumpToQuoted,
   highlighted,
+  threadUnread = 0,
 }) {
   const onToggleSelect = () => toggleById(id(message));
   const onOpenThread = () => openThreadFor(message);
@@ -405,6 +406,11 @@ function MessageRow({
             >
               <Icon name="reply" size={13} />
               Continue
+              {threadUnread > 0 && (
+                <span className="bubble__thread-unread" aria-label={`${threadUnread} new private repl${threadUnread === 1 ? "y" : "ies"}`}>
+                  {threadUnread > 9 ? "9+" : threadUnread}
+                </span>
+              )}
             </button>
           )}
         </div>

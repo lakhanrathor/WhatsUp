@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { attachmentUrlOf, saveAttachment } from "../lib/attachmentStore";
+import { attachmentUrlOf, browserCanShow, hasNativeFiles, openAttachment, saveAttachment } from "../lib/attachmentStore";
 import { useAuth } from "../context/AuthContext";
 
 /**
@@ -35,6 +35,7 @@ export default function useAttachment(message) {
   const [error, setError] = useState("");
   const [visible, setVisible] = useState(!isEncrypted);
   const [saving, setSaving] = useState(false);
+  const [opening, setOpening] = useState(false);
 
   const nodeRef = useRef(null);
 
@@ -86,17 +87,37 @@ export default function useAttachment(message) {
     // The store caches by message id, so re-running on a re-render is cheap.
   }, [isEncrypted, inlineMedia, visible, url, message, getKeys]);
 
+  /** Resolves to { folder } (where the app saved it; null in a browser), or null on failure. */
   const save = useCallback(async () => {
     setSaving(true);
     setError("");
     try {
-      await saveAttachment(message, getKeys()?.privateKey);
+      return await saveAttachment(message, getKeys()?.privateKey);
     } catch (problem) {
       setError(problem.message || "Couldn't download this file.");
+      return null;
     } finally {
       setSaving(false);
     }
   }, [message, getKeys]);
 
-  return { ref: nodeRef, url, loading, error, save, saving };
+  /** Resolves to "opened" | "saved" (a browser that can't show this type), or null on failure. */
+  const open = useCallback(async () => {
+    // The tab has to open during the click itself, or popup blockers stop it.
+    const popup =
+      !hasNativeFiles() && browserCanShow(message?.attachmentMimeType) ? window.open("", "_blank") : null;
+    setOpening(true);
+    setError("");
+    try {
+      return await openAttachment(message, getKeys()?.privateKey, popup);
+    } catch (problem) {
+      popup?.close();
+      setError(problem.message || "Couldn't open this file.");
+      return null;
+    } finally {
+      setOpening(false);
+    }
+  }, [message, getKeys]);
+
+  return { ref: nodeRef, url, loading, error, save, saving, open, opening };
 }

@@ -47,6 +47,14 @@ import { useToast } from "./ToastContext";
 
 const ChatContext = createContext(null);
 
+/** What a private reply says in toasts and notifications — never its text. */
+function privateReplyLabel(kind) {
+  if (kind === "image") return "Sent a photo privately";
+  if (kind === "video") return "Sent a video privately";
+  if (kind) return "Sent a document privately";
+  return "Replied privately";
+}
+
 export function ChatProvider({ children }) {
   const { user, getKeys, encryption } = useAuth();
   const { socket } = useSocket();
@@ -91,6 +99,8 @@ export function ChatProvider({ children }) {
   /* thread ("continue privately") rail */
   const [thread, setThread] = useState(null); // { id, parentMessage, messages }
   const [threadLoading, setThreadLoading] = useState(false);
+  /** Open chat only: parentMessageId -> private replies you haven't read (the dot on "Continue"). */
+  const [unreadThreads, setUnreadThreads] = useState({});
 
   /* --------------------------- stable refs ------------------------------ */
   const activeChatIdRef = useRef(null);
@@ -317,6 +327,21 @@ export function ChatProvider({ children }) {
 
   /* ======================== opening / closing ============================ */
 
+  /** Which messages in this chat have private replies you haven't read. */
+  const loadUnreadThreads = useCallback(async (chatId) => {
+    try {
+      const rows = await threadApi.unread(chatId);
+      if (!sameId(chatId, activeChatIdRef.current)) return;
+      setUnreadThreads(
+        Object.fromEntries(
+          (rows || []).filter((row) => row.parentMessageId).map((row) => [row.parentMessageId, row.unread])
+        )
+      );
+    } catch {
+      /* just no dots this time */
+    }
+  }, []);
+
   const openChat = useCallback(
     async (chat) => {
       const chatId = id(chat);
@@ -335,6 +360,7 @@ export function ChatProvider({ children }) {
       setReplyTarget(null);
       setTypingNames([]);
       setThread(null);
+      setUnreadThreads({});
 
       socket?.emit("join-chat", chatId);
 
@@ -351,9 +377,10 @@ export function ChatProvider({ children }) {
         loadMessages(chatId),
         chatApi.markRead(chatId, userId).catch(() => {}),
         refreshScheduled(chatId),
+        loadUnreadThreads(chatId),
       ]);
     },
-    [socket, userId, loadMessages, refreshScheduled]
+    [socket, userId, loadMessages, refreshScheduled, loadUnreadThreads]
   );
 
   const closeChat = useCallback(() => {
@@ -1084,8 +1111,19 @@ export function ChatProvider({ children }) {
         if (messages.some((message) => !sameId(message.senderId, userId))) {
           socket?.emit("thread-read", { threadId });
         }
+        const parentId = data.parentMessage ? id(data.parentMessage) : null;
+        if (parentId) {
+          setUnreadThreads((current) => {
+            if (!current[parentId]) return current;
+            const next = { ...current };
+            delete next[parentId];
+            return next;
+          });
+        }
+        return true;
       } catch (error) {
         toast.error("Couldn't load the private thread", error.message);
+        return false;
       } finally {
         setThreadLoading(false);
       }
@@ -1134,27 +1172,104 @@ export function ChatProvider({ children }) {
     setThread(null);
   }, []);
 
+  /**
+   * Open a private thread straight from a notification or toast: its group
+   * first (if it isn't already open), then the thread itself. The server checks
+   * you're a participant; if not, nothing opens.
+   */
+  const openThreadById = useCallback(
+    async (rawThreadId, chatId) => {
+      const threadId = rawThreadId ? String(rawThreadId) : "";
+      if (!threadId) return;
+      if (chatId && !sameId(chatId, activeChatIdRef.current)) await openChat({ _id: chatId });
+      threadIdRef.current = threadId;
+      setThread({ id: threadId, parentMessage: null, messages: [], participants: [] });
+      socket?.emit("join-thread", threadId);
+      const ok = await loadThreadMessages(threadId);
+      if (!ok && threadIdRef.current === threadId) {
+        threadIdRef.current = null;
+        setThread(null);
+      }
+    },
+    [openChat, socket, loadThreadMessages]
+  );
+
+  /**
+   * Send a private reply: text, a photo/document, or both. The file is sealed with
+   * the same content key as the text, for the thread's participants only.
+   */
   const sendThreadMessage = useCallback(
-    async (rawText) => {
-      const text = rawText.trim();
-      if (!text || !thread?.id) return false;
+    async (rawText, file = null) => {
+      const text = (rawText || "").trim();
+      if ((!text && !file) || !thread?.id) return false;
+      const threadId = thread.id;
       try {
+        let attachment = null;
+        if (file) {
+          const verdict = checkFile(file);
+          if (!verdict.ok) {
+            toast.error("Can't attach that", verdict.reason);
+            return false;
+          }
+          attachment = {
+            bytes: await file.arrayBuffer(),
+            fileName: file.name || "file",
+            mimeType: file.type || "application/octet-stream",
+            size: file.size,
+            kind: attachmentKind(file.type),
+          };
+        }
+
         /* Threads inherit their audience from the parent message, so replies are
            sealed to exactly that participant list. */
         let body = { text };
+        let bytes = attachment?.bytes || null;
+        let attachmentIv = null;
         const participants = thread.participants || [];
 
         if (canEncryptThread(participants, getKeys())) {
           try {
-            body = await sealForThread(text, threadRecipients(participants));
+            const sealed = await sealForThread(text, threadRecipients(participants), bytes);
+            body = sealed.payload;
+            if (bytes) {
+              bytes = sealed.attachmentBytes;
+              attachmentIv = sealed.attachmentIv;
+            }
           } catch (error) {
             console.warn("Sending thread reply unencrypted:", error.message);
+            body = { text };
+            bytes = attachment?.bytes || null;
+            attachmentIv = null;
           }
         }
 
-        const saved = await threadApi.send(thread.id, userId, body);
+        if (attachment) {
+          const upload = await chatApi.uploadAttachment({
+            blob: new Blob([bytes], {
+              // Sealed bytes are opaque; declaring the real type would be a lie.
+              type: attachmentIv ? "application/octet-stream" : attachment.mimeType,
+            }),
+            fileName: attachment.fileName,
+            mimeType: attachment.mimeType,
+            encrypted: Boolean(attachmentIv),
+          });
+          body = {
+            ...body,
+            attachmentUrl: upload.url,
+            attachmentIv,
+            attachmentMimeType: attachment.mimeType,
+            attachmentFileName: attachment.fileName,
+            attachmentSize: attachment.size,
+            attachmentKind: attachment.kind,
+          };
+        }
+
+        const saved = await threadApi.send(threadId, userId, body);
+        // We already have the file: show it without downloading our own upload.
+        if (attachment) seedAttachment(id(saved), attachment.bytes);
+
         setThread((current) =>
-          current && current.id === thread.id
+          current && current.id === threadId
             ? {
                 ...current,
                 messages: [
@@ -1349,11 +1464,34 @@ export function ChatProvider({ children }) {
       );
     };
 
-    const onThreadMessage = ({ threadId, messageId }) => {
+    const onThreadMessage = (event) => {
+      const { threadId, messageId } = event;
       // Our device has it: the sender's single tick becomes two (the server ignores our own).
       if (messageId) socket.emit("thread-delivered", { threadId, messageId });
-      if (!threadIdRef.current || String(threadId) !== String(threadIdRef.current)) return;
-      loadThreadMessages(threadIdRef.current, { quiet: true });
+      if (threadIdRef.current && String(threadId) === String(threadIdRef.current)) {
+        loadThreadMessages(threadIdRef.current, { quiet: true });
+        return; // on screen already
+      }
+      // Our own reply (from this or another device) needs no announcement.
+      if (!event.senderId || sameId(event.senderId, userId)) return;
+
+      // Mark the message it continues, if that chat is the one open.
+      if (event.parentMessageId && event.chatId && sameId(event.chatId, activeChatIdRef.current)) {
+        setUnreadThreads((current) => ({
+          ...current,
+          [event.parentMessageId]: (current[event.parentMessageId] || 0) + 1,
+        }));
+      }
+
+      const title = `${event.senderName || "Someone"} · ${event.chatName || "Private discussion"}`;
+      const text = privateReplyLabel(event.attachmentKind);
+      toast.push({
+        title,
+        text,
+        tone: "lock",
+        onClick: () => openThreadById(threadId, event.chatId),
+      });
+      showDesktopNotification({ title: `${title} · WhatsUp`, body: text });
     };
 
     /** Thread receipts: update the open thread's ticks. */
@@ -1406,6 +1544,7 @@ export function ChatProvider({ children }) {
     loadMessages,
     loadThreadMessages,
     openChat,
+    openThreadById,
     insertMessage,
     patchChatRow,
   ]);
@@ -1496,6 +1635,7 @@ export function ChatProvider({ children }) {
       scheduledMessages,
       thread,
       threadLoading,
+      unreadThreads,
 
       /* chat lifecycle */
       loadChats,
@@ -1532,6 +1672,7 @@ export function ChatProvider({ children }) {
 
       /* threads */
       openThread,
+      openThreadById,
       closeThread,
       sendThreadMessage,
 
@@ -1560,6 +1701,7 @@ export function ChatProvider({ children }) {
       scheduledMessages,
       thread,
       threadLoading,
+      unreadThreads,
       loadChats,
       loadMessages,
       loadOlderMessages,
@@ -1582,6 +1724,7 @@ export function ChatProvider({ children }) {
       hideSelectedChats,
       hideChats,
       openThread,
+      openThreadById,
       closeThread,
       sendThreadMessage,
       withRefresh,

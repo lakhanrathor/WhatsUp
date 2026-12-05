@@ -40,14 +40,44 @@ export default function ChatApp() {
     thread,
     closeThread,
     openChat,
+    openThreadById,
     setComposerText,
     setScheduleDraft,
     composerText,
   } = useChat();
 
-  /* ---- Android app: push notifications; a tap opens that chat ---- */
+  /* ---- Android app: offer a newer APK (rare: only native-shell changes need one) ---- */
+  const dialog = useDialog();
+  const updatePromptOpen = useRef(false);
+  /** Ask once at a time: on a fresh open, and when an "Update available" notification arrives or is tapped. */
+  const promptUpdate = useCallback(async () => {
+    if (updatePromptOpen.current) return;
+    updatePromptOpen.current = true;
+    try {
+      const update = await checkForAppUpdate();
+      if (!update) return;
+      const ok = await dialog.confirm({
+        title: `Update available: WhatsUp ${update.version}`,
+        message: "A new version of the app is ready. It installs over this one; you stay signed in.",
+        confirmLabel: "Update",
+        cancelLabel: "Later",
+      });
+      // An external link: the app hands it to the browser, which downloads the APK.
+      if (ok) window.location.href = update.url; // "Later" asks again on the next fresh open
+    } catch {
+      /* no prompt this time */
+    } finally {
+      updatePromptOpen.current = false;
+    }
+  }, [dialog]);
+
+  /* ---- Android app: push notifications; a tap opens that chat or private thread ---- */
   const openChatRef = useRef(openChat);
   openChatRef.current = openChat;
+  const openThreadRef = useRef(openThreadById);
+  openThreadRef.current = openThreadById;
+  const promptUpdateRef = useRef(promptUpdate);
+  promptUpdateRef.current = promptUpdate;
 
   useEffect(() => {
     let stop = () => {};
@@ -56,17 +86,25 @@ export default function ChatApp() {
     // Tapping a message notification the phone showed itself (v1.0.6+) opens that chat.
     let stopTaps = () => {};
     onCallAction((action) => {
-      if (action.action === "chat" && action.chatId) openChatRef.current({ _id: action.chatId });
+      if (action.action !== "chat") return;
+      if (action.threadId) openThreadRef.current(action.threadId, action.chatId); // v1.0.7+
+      else if (action.chatId) openChatRef.current({ _id: action.chatId });
     }).then((cleanup) => {
       if (cancelled) cleanup();
       else stopTaps = cleanup;
     });
-    startPush((data) => {
-      // Calls need nothing here: the server re-sends a ringing call as soon as we connect.
-      if ((data.type === "message" || data.type === "thread") && data.chatId) {
-        openChatRef.current({ _id: data.chatId });
+    startPush(
+      (data) => {
+        // Calls need nothing here: the server re-sends a ringing call as soon as we connect.
+        if (data.type === "thread" && data.threadId) openThreadRef.current(data.threadId, data.chatId);
+        else if (data.type === "message" && data.chatId) openChatRef.current({ _id: data.chatId });
+        else if (data.type === "update") promptUpdateRef.current();
+      },
+      (data) => {
+        // Arrived while the app is open: Android shows nothing, so ask right here.
+        if (data.type === "update") promptUpdateRef.current();
       }
-    })
+    )
       .then((cleanup) => {
         if (cancelled) cleanup();
         else stop = cleanup;
@@ -79,29 +117,9 @@ export default function ChatApp() {
     };
   }, [user?.id]);
 
-  /* ---- Android app: offer a newer APK (rare: only native-shell changes need one) ---- */
-  const dialog = useDialog();
   useEffect(() => {
-    let cancelled = false;
-    checkForAppUpdate()
-      .then(async (update) => {
-        if (!update || cancelled) return;
-        const ok = await dialog.confirm({
-          title: `Update available: WhatsUp ${update.version}`,
-          message: "A new version of the app is ready. It installs over this one; you stay signed in.",
-          confirmLabel: "Update",
-          cancelLabel: "Later",
-        });
-        // An external link: the app hands it to the browser, which downloads the APK.
-        if (ok) window.location.href = update.url; // "Later" asks again on the next fresh open
-      })
-      .catch(() => {
-        /* no prompt this time */
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [dialog]);
+    promptUpdate();
+  }, [promptUpdate]);
 
   const [modal, setModal] = useState(null);
   const [pickerMode, setPickerMode] = useState("add");

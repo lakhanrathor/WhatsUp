@@ -31,9 +31,10 @@ const write = (value) => {
 
 /**
  * Ask for permission, register this phone with the server, and route taps on a
- * notification to `onTap(data)`. Returns a cleanup function.
+ * notification to `onTap(data)`. `onReceive(data)` gets pushes that arrive while
+ * the app is open (Android doesn't show those). Returns a cleanup function.
  */
-export async function startPush(onTap) {
+export async function startPush(onTap, onReceive = () => {}) {
   if (!Capacitor.isNativePlatform()) return () => {};
 
   // Channel ids must match the server (server/lib/push.js).
@@ -51,6 +52,13 @@ export async function startPush(onTap) {
     importance: 5,
     visibility: 1,
   });
+  await PushNotifications.createChannel({
+    id: "updates",
+    name: "App updates",
+    description: "A new version of WhatsUp is available",
+    importance: 3,
+    visibility: 1,
+  });
 
   const listeners = await Promise.all([
     PushNotifications.addListener("registration", async ({ value }) => {
@@ -64,6 +72,9 @@ export async function startPush(onTap) {
     }),
     PushNotifications.addListener("pushNotificationActionPerformed", ({ notification }) => {
       onTap(notification?.data || {});
+    }),
+    PushNotifications.addListener("pushNotificationReceived", (notification) => {
+      onReceive(notification?.data || {});
     }),
   ]);
 

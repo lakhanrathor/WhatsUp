@@ -2,6 +2,7 @@ import Icon from "../ui/Icon";
 import useAttachment from "../../hooks/useAttachment";
 import { usePhotoViewer } from "../../context/PhotoViewerContext";
 import { fileExtension, formatBytes } from "../../lib/attachments";
+import { useToast } from "../../context/ToastContext";
 
 /**
  * The attachment part of a bubble: an inline picture, an inline video, or a row
@@ -12,8 +13,9 @@ import { fileExtension, formatBytes } from "../../lib/attachments";
  * only happens once the bubble is near the viewport.
  */
 export default function MessageAttachment({ message }) {
-  const { url, loading, error, save, saving, ref } = useAttachment(message);
+  const { url, loading, error, save, saving, open, opening, ref } = useAttachment(message);
   const { openPhoto } = usePhotoViewer();
+  const toast = useToast();
 
   const kind = message.attachmentKind || "file";
   const name = message.attachmentFileName || "file";
@@ -100,19 +102,36 @@ export default function MessageAttachment({ message }) {
         </span>
       </span>
 
-      <button
-        type="button"
-        className="attach__download"
-        onClick={(event) => {
-          event.stopPropagation();
-          save();
-        }}
-        disabled={saving || pending}
-        aria-label={`Download ${name}`}
-        title="Download"
-      >
-        {saving ? <span className="spinner" /> : <Icon name="download" size={16} />}
-      </button>
+      <span className="attach__actions">
+        <button
+          type="button"
+          className="attach__action"
+          onClick={async (event) => {
+            event.stopPropagation();
+            const result = await open();
+            if (result === "saved") toast.info("Downloaded", "Your browser can't show this kind of file, so it was saved instead.");
+          }}
+          disabled={opening || saving || pending}
+          aria-label={`Open ${name}`}
+          title="Open"
+        >
+          {opening ? <span className="spinner" /> : "Open"}
+        </button>
+        <button
+          type="button"
+          className="attach__action"
+          onClick={async (event) => {
+            event.stopPropagation();
+            const result = await save();
+            if (result?.folder) toast.success("Saved", `${name} is in ${result.folder}.`);
+          }}
+          disabled={opening || saving || pending}
+          aria-label={`Save ${name}`}
+          title="Save"
+        >
+          {saving ? <span className="spinner" /> : "Save"}
+        </button>
+      </span>
     </div>
   );
 }

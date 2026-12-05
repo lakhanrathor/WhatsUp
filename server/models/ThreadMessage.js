@@ -3,6 +3,7 @@ require("mongoose");
 
 const {
   ENCRYPTED_FIELDS,
+  ATTACHMENT_FIELDS,
   bodyRequired
 } = require("../lib/envelope");
 
@@ -30,6 +31,10 @@ required: bodyRequired
 },
 
 ...ENCRYPTED_FIELDS,
+
+/* A photo or document, sealed with the same content key as the text — so only
+   the thread's participants can open it (see ATTACHMENT_FIELDS). */
+...ATTACHMENT_FIELDS,
 
 /** Receipts, as on chat messages (see server/lib/receipts.js). */
 status:{

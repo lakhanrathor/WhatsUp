@@ -12,8 +12,33 @@
  * but nor should an hour of browsing pin every image in memory.
  */
 
+import { Capacitor, registerPlugin } from "@capacitor/core";
 import { openAttachmentBytes } from "./messageCrypto";
 import { id } from "./format";
+
+/** Native open/save (Android app v1.0.7+). Older installs fall back to the browser way. */
+const NativeFiles = registerPlugin("Files");
+export const hasNativeFiles = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("Files");
+
+/** Types a browser tab can show itself; anything else would just download under a random name. */
+export const browserCanShow = (mimeType) =>
+  /^(image|video|audio|text)\//.test(mimeType || "") || mimeType === "application/pdf";
+
+/** Bytes as base64 for the native bridge (FileReader copes with 10 MB without blowing the stack). */
+function toBase64(bytes, mimeType) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result).split(",")[1] || "");
+    reader.onerror = () => reject(new Error("Couldn't read the file."));
+    reader.readAsDataURL(new Blob([bytes], { type: mimeType || "application/octet-stream" }));
+  });
+}
+
+const nativePayload = async (message, privateKey) => ({
+  name: message.attachmentFileName || "file",
+  mimeType: message.attachmentMimeType || "application/octet-stream",
+  data: await toBase64(await attachmentBytesOf(message, privateKey), message.attachmentMimeType),
+});
 
 const MAX_CACHED = 24;
 
@@ -111,6 +136,11 @@ export async function attachmentUrlOf(message, privateKey) {
  * saving it as "quarterly-report.pdf".
  */
 export async function saveAttachment(message, privateKey) {
+  if (hasNativeFiles()) {
+    const { folder } = await NativeFiles.save(await nativePayload(message, privateKey));
+    return { folder };
+  }
+
   const url = await attachmentUrlOf(message, privateKey);
 
   const link = document.createElement("a");
@@ -119,6 +149,29 @@ export async function saveAttachment(message, privateKey) {
   document.body.appendChild(link);
   link.click();
   link.remove();
+  return { folder: null }; // the browser shows its own download
+}
+
+/**
+ * Open an attachment to look at it. In the app: in the phone's viewer for that
+ * type (PDF reader, Slides, Docs…). In a browser: in a new tab when the browser
+ * can show it — `popup` is a tab opened during the click, since one opened
+ * after the download would be blocked — otherwise it's saved instead.
+ *
+ * @returns {Promise<"opened" | "saved">}
+ */
+export async function openAttachment(message, privateKey, popup) {
+  if (hasNativeFiles()) {
+    await NativeFiles.open(await nativePayload(message, privateKey));
+    return "opened";
+  }
+  if (!popup || !browserCanShow(message.attachmentMimeType)) {
+    popup?.close();
+    await saveAttachment(message, privateKey);
+    return "saved";
+  }
+  popup.location.href = await attachmentUrlOf(message, privateKey);
+  return "opened";
 }
 
 /**

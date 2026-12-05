@@ -36,6 +36,10 @@ final class MessageNotification {
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
             .putExtra(IncomingCall.EXTRA_ACTION, "chat")
             .putExtra(IncomingCall.EXTRA_CHAT_ID, chatId);
+        // A private reply: the tap opens that thread, not just its group.
+        if ("thread".equals(data.get("type")) && data.get("threadId") != null) {
+            open.putExtra(IncomingCall.EXTRA_THREAD_ID, data.get("threadId"));
+        }
         String tag = data.get("tag") != null ? data.get("tag") : "chat:" + chatId;
         PendingIntent tap = PendingIntent.getActivity(
             context,

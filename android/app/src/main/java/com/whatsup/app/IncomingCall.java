@@ -31,6 +31,7 @@ final class IncomingCall {
     static final String EXTRA_CALL_ID = "whatsup.callId";
     static final String EXTRA_CALLER = "whatsup.caller";
     static final String EXTRA_CHAT_ID = "whatsup.chatId";
+    static final String EXTRA_THREAD_ID = "whatsup.threadId"; // a private-thread message notification (v1.0.7+)
 
     // New ids: a channel's sound can't change after it's created.
     private static final String RING_CHANNEL = "incoming_calls";

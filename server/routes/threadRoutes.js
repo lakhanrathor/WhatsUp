@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 
 const Chat = require("../models/Chat");
 const Thread = require("../models/Thread");
@@ -6,8 +7,10 @@ const ThreadMessage = require("../models/ThreadMessage");
 const { emitToUsers } = require("../lib/realtime");
 const { pushThreadMessage } = require("../lib/push");
 const {
+  applyAttachment,
   applyEncryptedPayload,
   forRecipient,
+  validateAttachment,
   validateEncryptedPayload,
 } = require("../lib/envelope");
 
@@ -98,6 +101,10 @@ router.post("/send-message", async (req, res) => {
       return res.status(400).json({ message: "threadId and senderId are required." });
     }
 
+    const attachmentProblem = validateAttachment(req.body, { encrypted });
+    if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
+
+    /* Sealed, or plaintext. A photo or document can be sent without a caption. */
     if (encrypted) {
       const problem = validateEncryptedPayload({
         ciphertext,
@@ -106,8 +113,8 @@ router.post("/send-message", async (req, res) => {
         envelopes,
       });
       if (problem) return res.status(400).json({ message: problem });
-    } else if (!text || !String(text).trim()) {
-      return res.status(400).json({ message: "A message body is required." });
+    } else if (!req.body.attachmentUrl && (!text || !String(text).trim())) {
+      return res.status(400).json({ message: "A message needs either text or an attachment." });
     }
 
     const thread = await Thread.findById(threadId);
@@ -125,30 +132,40 @@ router.post("/send-message", async (req, res) => {
         cryptoVersion,
       });
     } else {
-      message.text = text;
+      // An attachment with no caption legitimately has no text at all.
+      message.text = String(text || "").trim() ? text : undefined;
     }
+
+    applyAttachment(message, req.body);
 
     await message.save();
 
-    const created = await ThreadMessage.findById(message._id).populate(
-      "senderId",
-      "username profilePic"
-    );
+    const [created, chat] = await Promise.all([
+      ThreadMessage.findById(message._id).populate("senderId", "username profilePic"),
+      thread.parentChat ? Chat.findById(thread.parentChat).select("name").lean() : null,
+    ]);
+    const senderName = created.senderId?.username || "Someone";
 
-    /* Live-update only the people who belong to this private thread. */
+    /* Live-update only the people who belong to this private thread. Enough to
+       show "Riya replied privately in Project group" and mark the message it
+       continues — never the content, which only the thread's own fetch returns. */
     const io = req.app.get("io");
-    emitToUsers(io, thread.participants || [], "thread:message", {
+    const event = {
       threadId: String(threadId),
       messageId: String(message._id),
-    });
-    io?.to(`thread:${String(threadId)}`).emit("thread:message", {
-      threadId: String(threadId),
-      messageId: String(message._id),
-    });
+      chatId: thread.parentChat ? String(thread.parentChat) : null,
+      parentMessageId: thread.parentMessage ? String(thread.parentMessage) : null,
+      senderId: String(senderId),
+      senderName,
+      chatName: chat?.name || "",
+      attachmentKind: message.attachmentKind || null,
+    };
+    emitToUsers(io, thread.participants || [], "thread:message", event);
+    io?.to(`thread:${String(threadId)}`).emit("thread:message", event);
 
     pushThreadMessage(
       (thread.participants || []).map(String).filter((id) => id !== String(senderId)),
-      { thread, messageId: message._id, senderName: created.senderId?.username || "Someone" }
+      { thread, messageId: message._id, senderName, chatName: chat?.name, attachmentKind: message.attachmentKind }
     );
 
     return res.status(201).json(forRecipient(created, senderId));
@@ -166,6 +183,34 @@ router.get("/message/:messageId", async (req, res) => {
     }).populate("participants", PARTICIPANT_FIELDS);
     // Outsiders see "no thread", not who's in it.
     return res.json(thread && isParticipant(thread, req.userId) ? thread : null);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ------------------- unread private replies in a chat ------------------- */
+
+/**
+ * For one chat: which of its messages have private replies you haven't read,
+ * as [{ parentMessageId, threadId, unread }]. Drives the dot on "Continue".
+ */
+router.get("/unread/:chatId", async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.chatId)) return res.status(400).json({ message: "Unknown chat." });
+    const me = new mongoose.Types.ObjectId(req.userId);
+    const threads = await Thread.find({ parentChat: req.params.chatId, participants: me })
+      .select("_id parentMessage")
+      .lean();
+    if (!threads.length) return res.json([]);
+
+    const counts = await ThreadMessage.aggregate([
+      { $match: { threadId: { $in: threads.map((t) => t._id) }, senderId: { $ne: me }, readBy: { $ne: me } } },
+      { $group: { _id: "$threadId", unread: { $sum: 1 } } },
+    ]);
+    const parentOf = new Map(threads.map((t) => [String(t._id), String(t.parentMessage)]));
+    return res.json(
+      counts.map((row) => ({ threadId: String(row._id), parentMessageId: parentOf.get(String(row._id)), unread: row.unread }))
+    );
   } catch (error) {
     return fail(res, error);
   }

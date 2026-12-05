@@ -2,10 +2,13 @@ import { useEffect, useRef, useState } from "react";
 import ThreadParticipantsModal from "./ThreadParticipantsModal";
 import Icon from "../ui/Icon";
 import { Ticks } from "../chat/MessageRow";
+import MessageAttachment from "../chat/MessageAttachment";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import usePrivacyShield from "../../hooks/usePrivacyShield";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
+import { ACCEPT_ANY, attachmentKind, attachmentLabel, checkFile, fileExtension, formatBytes } from "../../lib/attachments";
+import { useToast } from "../../context/ToastContext";
 
 export default function ThreadPanel() {
   const { user } = useAuth();
@@ -13,9 +16,13 @@ export default function ThreadPanel() {
   const [text, setText] = useState("");
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  /** A photo or document waiting to be sent: { file, kind, previewUrl }. */
+  const [staged, setStaged] = useState(null);
+  const toast = useToast();
 
   const scrollRef = useRef(null);
   const inputRef = useRef(null);
+  const fileRef = useRef(null);
 
   /**
    * Covers the panel when the window isn't being looked at. See the hook for a
@@ -39,9 +46,27 @@ export default function ThreadPanel() {
     node.style.height = `${Math.min(node.scrollHeight, 108)}px`;
   }, [text]);
 
+  /* A different thread starts with an empty composer. */
   useEffect(() => {
     setText("");
+    setStaged(null);
   }, [thread?.id]);
+
+  /* Free the preview's memory when it's replaced or sent. */
+  useEffect(() => () => staged?.previewUrl && URL.revokeObjectURL(staged.previewUrl), [staged]);
+
+  const pickFile = (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    const verdict = checkFile(file);
+    if (!verdict.ok) {
+      toast.error("Can't attach that", verdict.reason);
+      return;
+    }
+    const kind = attachmentKind(file.type);
+    setStaged({ file, kind, previewUrl: kind === "image" ? URL.createObjectURL(file) : null });
+  };
 
   if (!thread) return null;
 
@@ -54,13 +79,16 @@ export default function ThreadPanel() {
     ? participants.length
     : (parent?.visibilityType === "only" ? (parent?.visibleTo?.length || 0) + 1 : 0);
 
+  const canSend = Boolean(text.trim() || staged) && !busy;
+
   const submit = async () => {
-    if (!text.trim() || busy) return;
+    if (!canSend) return;
     setBusy(true);
-    const ok = await sendThreadMessage(text);
+    const ok = await sendThreadMessage(text, staged?.file || null);
     setBusy(false);
     if (ok) {
       setText("");
+      setStaged(null);
       inputRef.current?.focus();
     }
   };
@@ -144,7 +172,7 @@ export default function ThreadPanel() {
             Continuing from {parent.senderId?.username || "a message"}
           </div>
           <div className="thread-context__text">
-            {parent.decryptError ? <em>Encrypted message</em> : parent.text}
+            {parent.decryptError ? <em>Encrypted message</em> : parent.text || attachmentLabel(parent)}
           </div>
         </div>
       )}
@@ -200,7 +228,10 @@ export default function ThreadPanel() {
                   Can&apos;t decrypt on this device
                 </span>
               ) : (
-                <span>{message.text}</span>
+                <>
+                  {message.attachmentUrl && <MessageAttachment message={message} />}
+                  {message.text ? <span>{message.text}</span> : null}
+                </>
               )}
               <span className="thread-msg__time">
                 {formatClock(message.createdAt)}
@@ -213,13 +244,53 @@ export default function ThreadPanel() {
 
       </div>
 
+      {staged && (
+        <div className="composer__attachment thread-attachment">
+          <div className="composer__attachment-thumb">
+            {staged.kind === "image" ? (
+              <img src={staged.previewUrl} alt="" />
+            ) : (
+              <span className="composer__attachment-ext">{fileExtension(staged.file.name)}</span>
+            )}
+          </div>
+          <span className="composer__attachment-body">
+            <span className="composer__attachment-name">{staged.file.name}</span>
+            <span className="composer__attachment-meta">
+              {formatBytes(staged.file.size)} · {busy ? "Uploading…" : "Only this thread can open it"}
+            </span>
+          </span>
+          <button
+            type="button"
+            className="composer__banner-clear"
+            onClick={() => setStaged(null)}
+            disabled={busy}
+            aria-label="Remove attachment"
+            title="Remove attachment"
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      )}
+
+      <input ref={fileRef} type="file" accept={ACCEPT_ANY} onChange={pickFile} className="sr-only" tabIndex={-1} />
+
       <div className="thread-composer">
+        <button
+          type="button"
+          className="thread-composer__attach"
+          onClick={() => fileRef.current?.click()}
+          disabled={busy}
+          aria-label="Attach a photo or document"
+          title="Photo or document"
+        >
+          <Icon name="paperclip" size={18} />
+        </button>
         <textarea
           ref={inputRef}
           className="thread-composer__input scroll-y"
           rows={1}
           value={text}
-          placeholder="Reply privately…"
+          placeholder={staged ? "Add a caption…" : "Reply privately…"}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={(event) => {
             if (event.key === "Enter" && !event.shiftKey) {
@@ -233,7 +304,7 @@ export default function ThreadPanel() {
           type="button"
           className="thread-composer__send"
           onClick={submit}
-          disabled={!text.trim() || busy}
+          disabled={!canSend}
           aria-label="Send private reply"
         >
           {busy ? <span className="spinner" /> : <Icon name="send" size={16} />}

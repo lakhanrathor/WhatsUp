@@ -152,15 +152,56 @@ function pushMessage(recipients, { chat, message, senderName }) {
   });
 }
 
-/** A new message in a private thread. */
-function pushThreadMessage(recipients, { thread, messageId, senderName }) {
+/** What a private-thread notification says. Never the text: lock screens are public. */
+function privateReplyText(attachmentKind) {
+  if (attachmentKind === "image") return "🔒 Sent a photo privately";
+  if (attachmentKind === "video") return "🔒 Sent a video privately";
+  if (attachmentKind) return "🔒 Sent a document privately";
+  return "🔒 Replied privately";
+}
+
+/** A new message in a private thread: "Riya · Project group" / "🔒 Replied privately". */
+function pushThreadMessage(recipients, { thread, messageId, senderName, chatName, attachmentKind }) {
   return pushToUsers(recipients, {
-    title: senderName,
-    body: "New message in a private discussion",
+    title: `${senderName} · ${chatName || "Private discussion"}`,
+    body: privateReplyText(attachmentKind),
     data: { type: "thread", threadId: thread._id, chatId: thread.parentChat, messageId },
     channel: "messages",
     tag: `thread:${thread._id}`,
   });
+}
+
+const FCM_BATCH = 500; // sendEachForMulticast's limit
+
+/**
+ * "Update available" to every phone with the app. Sent as a plain notification
+ * (not data-only) so every installed version shows it, old ones included.
+ * Returns how many phones it went to.
+ */
+async function pushAppUpdate(version) {
+  if (!getMessaging()) return 0;
+  let tokens = [];
+  try {
+    const users = await User.find({ "pushTokens.0": { $exists: true } }).select("+pushTokens").lean();
+    tokens = [...new Set(users.flatMap((user) => user.pushTokens || []))];
+  } catch (error) {
+    console.error(`Update push failed: ${error.message}`);
+    return 0;
+  }
+  for (let start = 0; start < tokens.length; start += FCM_BATCH) {
+    await send(tokens.slice(start, start + FCM_BATCH), {
+      notification: { title: "Update available", body: `WhatsUp ${version} is ready. Tap to update.` },
+      data: { type: "update", version },
+      ttlSeconds: 3 * 24 * 60 * 60,
+      androidNotification: {
+        channelId: "updates",
+        tag: "app-update", // a newer announcement replaces an unread older one
+        icon: "ic_launcher_brand_foreground",
+        color: "#6366F1",
+      },
+    });
+  }
+  return tokens.length;
 }
 
 const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stopped ringing
@@ -209,4 +250,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushMessage, pushThreadMessage, pushCall, pushCallEnded, hasPushTokens };
+module.exports = { pushMessage, pushThreadMessage, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };

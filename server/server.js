@@ -28,6 +28,7 @@ const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 const { runMigrations } = require("./lib/migrations");
+const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
 
 const app = express();
 const server = http.createServer(app);
@@ -117,36 +118,11 @@ app.use("/api/stickers", stickerRoutes);
 
 /**
  * Newest Android app release, for the in-app "Update available" prompt.
- * Read from GitHub releases and cached, so publishing a release is all it takes.
- * Set APP_UPDATE_PROMPT=off on the host to silence the prompt everywhere.
+ * Read from GitHub releases (see lib/appRelease.js), so publishing a release is
+ * all it takes. Set APP_UPDATE_PROMPT=off on the host to silence it everywhere.
  */
-/* The public "latest" redirect, not the REST API: the API's 60-requests/hour
-   unauthenticated limit is per IP, and shared hosting IPs exhaust it. */
-const RELEASES_PAGE = "https://github.com/lakhanrathor/WhatsUp/releases";
-let latestRelease = { at: 0, value: null };
-
 app.get("/api/app/latest", async (req, res) => {
-  if (process.env.APP_UPDATE_PROMPT === "off") return res.json({ version: null });
-
-  if (Date.now() - latestRelease.at > 15 * 60 * 1000) {
-    try {
-      const response = await fetch(`${RELEASES_PAGE}/latest`, {
-        redirect: "manual",
-        signal: AbortSignal.timeout(5000),
-      });
-      const tag = (response.headers.get("location") || "").match(/\/tag\/v?([\d.]+)$/)?.[1];
-      if (!tag) throw new Error(`no release tag (HTTP ${response.status})`);
-      latestRelease = {
-        at: Date.now(),
-        // Releases attach the APK as WhatsUp-v<version>.apk; keep that name.
-        value: { version: tag, url: `${RELEASES_PAGE}/download/v${tag}/WhatsUp-v${tag}.apk` },
-      };
-    } catch (error) {
-      console.warn(`App update check failed: ${error.message}`);
-      // Keep the previous answer; GitHub being slow must not break app start.
-    }
-  }
-  return res.json(latestRelease.value || { version: null });
+  return res.json((await latestRelease()) || { version: null });
 });
 
 /** Decline from the phone's ringing notification, where the app may not be running. */
@@ -322,6 +298,7 @@ async function connectToMongo() {
     dbAttempt = 0;
     console.log("MongoDB connected");
     runMigrations(); // e.g. make older duplicate usernames unique, then build the index
+    startUpdateWatcher(); // pushes "Update available" once per new GitHub release
   } catch (error) {
     dbAttempt += 1;
     const delay = Math.min(30000, 2000 * dbAttempt);

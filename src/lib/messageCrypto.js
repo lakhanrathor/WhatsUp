@@ -246,10 +246,20 @@ export async function openAttachmentBytes(message, sealedBytes, privateKey) {
 /**
  * Seal a private-thread reply. Threads inherit their audience from the parent
  * message, so the recipient list is fixed when the thread is opened.
+ *
+ * As with sealForChat, an attached file is sealed under the same content key and
+ * comes back as `attachmentBytes` for the caller to upload.
+ *
+ * @returns {Promise<{payload: object, attachmentBytes?: Uint8Array, attachmentIv?: string}>}
  */
-export async function sealForThread(text, recipients) {
+export async function sealForThread(text, recipients, attachmentBytes) {
   if (!recipients?.length) throw new Error("This thread has no keyed participants.");
-  return wirePayload(await encryptMessage(text, recipients));
+  const sealed = await encryptMessage(text, recipients, attachmentBytes);
+  return {
+    payload: wirePayload(sealed),
+    attachmentBytes: sealed.attachmentBytes,
+    attachmentIv: sealed.attachmentIv,
+  };
 }
 
 /**

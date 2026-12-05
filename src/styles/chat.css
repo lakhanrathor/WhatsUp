@@ -625,6 +625,21 @@
   transform: translateY(-1px);
 }
 
+/* Unread private replies on "Continue". */
+.bubble__thread-unread {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: var(--r-full);
+  background-image: var(--grad-lock);
+  color: #1a1204;
+  font-size: var(--text-2xs);
+  font-weight: 800;
+  line-height: 1;
+}
+
 .msg-row--out .bubble__thread-btn {
   background: rgba(255, 255, 255, 0.18);
   border-color: rgba(255, 255, 255, 0.34);
@@ -1210,6 +1225,40 @@
 
 .attach__download:hover:not(:disabled) {
   background: var(--surface-hover);
+}
+
+/* A document's "Open" and "Save". */
+.attach__actions {
+  display: flex;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.attach__action {
+  display: grid;
+  place-items: center;
+  min-width: 48px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  color: inherit;
+  font-size: var(--text-xs);
+  font-weight: 650;
+  transition: background-color var(--dur-fast) var(--ease);
+}
+
+.attach__action:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 22%, transparent);
+}
+
+.attach__action:disabled {
+  opacity: 0.6;
+}
+
+.attach__action .spinner {
+  width: 14px;
+  height: 14px;
 }
 
 .msg-row--out .attach__download:hover:not(:disabled) {
