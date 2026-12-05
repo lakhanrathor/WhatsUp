@@ -74,6 +74,8 @@ export function CallProvider({ children }) {
   /** Which candidate types we managed to gather, so a failure can be explained. */
   const candidateTypesRef = useRef(new Set());
   const gotRemoteIceRef = useRef(false);
+  /** Error codes the relay answered with (401 = it refused the login), to explain a failure. */
+  const iceErrorsRef = useRef(new Set());
   const callRef = useRef(null);
   callRef.current = call;
 
@@ -91,6 +93,7 @@ export function CallProvider({ children }) {
       connectTimerRef.current = null;
     }
     candidateTypesRef.current = new Set();
+    iceErrorsRef.current = new Set();
     gotRemoteIceRef.current = false;
 
     try {
@@ -131,16 +134,25 @@ export function CallProvider({ children }) {
    */
   const failureReason = useCallback(() => {
     const gathered = candidateTypesRef.current;
+    const errors = iceErrorsRef.current;
     const title = "Couldn't connect the call";
 
     if (!hasTurn() && !gathered.has("relay")) {
       return {
         title,
-        text: "You're on networks that can't reach each other directly. A relay (TURN) server is needed — set VITE_TURN_URL to enable one.",
+        text: "Your networks can't reach each other directly, and no call relay is available right now. Try again on Wi-Fi.",
       };
     }
     if (!gathered.has("relay")) {
-      return { title, text: "The relay server didn't answer. Check the TURN address and credentials." };
+      // The code in brackets tells the app's owner what to fix; the sentence tells everyone else what to do.
+      if (errors.has(401)) {
+        return { title, text: "The call relay refused the connection (401: wrong relay username or password on the server). Try Wi-Fi for now." };
+      }
+      const codes = [...errors].filter((code) => code !== 701).join(", ");
+      return {
+        title,
+        text: `The call relay couldn't be reached${codes ? ` (${codes})` : ""}. Your network may be blocking it — try Wi-Fi.`,
+      };
     }
     if (!gotRemoteIceRef.current) {
       return { title, text: "No network details arrived from the other side — they may have dropped off." };
@@ -179,6 +191,10 @@ export function CallProvider({ children }) {
       const peer = createPeer();
       const remote = new MediaStream();
       remoteRef.current = remote;
+
+      peer.onicecandidateerror = (event) => {
+        if (event.errorCode) iceErrorsRef.current.add(event.errorCode);
+      };
 
       peer.onicecandidate = (event) => {
         if (!event.candidate) return;
@@ -682,6 +698,11 @@ export function CallProvider({ children }) {
   }, [socket]);
 
   useEffect(() => cleanup, [cleanup]);
+
+  /* Fetch the relay details as soon as someone is signed in, not at the moment a call starts. */
+  useEffect(() => {
+    if (myId) loadIceServers();
+  }, [myId]);
 
   /* ---- Android app (v1.0.4+): the native ringing call screen ---- */
 

@@ -136,12 +136,17 @@ app.post("/api/calls/:callId/decline", requireAuth, (req, res) => {
  * the client, so the credential isn't in the public APK or website bundle and can
  * be rotated in the host's environment without shipping a new app.
  */
+/* Host dashboards make it easy to paste a value with quotes or a trailing space;
+   either would make every relay login fail, so they're stripped. */
+const cleanEnv = (value) => String(value || "").trim().replace(/^["']+|["']+$/g, "").trim();
+
 app.get("/api/calls/ice-servers", requireAuth, (req, res) => {
   const urls = (process.env.TURN_URLS || "")
     .split(",")
-    .map((url) => url.trim().replace(/^"|"$/g, ""))
+    .map(cleanEnv)
     .filter(Boolean);
-  const { TURN_USERNAME: username, TURN_CREDENTIAL: credential } = process.env;
+  const username = cleanEnv(process.env.TURN_USERNAME);
+  const credential = cleanEnv(process.env.TURN_CREDENTIAL);
 
   res.set("Cache-Control", "no-store");
   return res.json({

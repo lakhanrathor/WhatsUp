@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import { useCall } from "../../context/CallContext";
-import { callDuration, hasTurn } from "../../lib/webrtc";
+import { callDuration, relayMissing } from "../../lib/webrtc";
 import { nativeRinging } from "../../lib/callActions";
 import { id } from "../../lib/format";
 
@@ -128,10 +128,9 @@ export default function CallOverlay() {
         </div>
 
         {/* Said once, up front, rather than after a call mysteriously fails. */}
-        {!hasTurn() && (call.status === "calling" || call.status === "connecting") && (
+        {relayMissing() && (call.status === "calling" || call.status === "connecting") && (
           <p className="call__note">
-            No relay server is configured, so this may not connect on mobile data or a
-            restrictive network.
+            Calls on mobile data may not connect right now. Wi-Fi works best.
           </p>
         )}
       </div>

@@ -36,6 +36,8 @@ async function appTooOldForVideo() {
 const STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
 let relayServers = [];
 let loading = null;
+/** "unknown" until the server has answered once, then "ready" or "none". */
+let relayState = "unknown";
 
 export function loadIceServers() {
   if (relayServers.length) return Promise.resolve();
@@ -44,6 +46,7 @@ export function loadIceServers() {
       .get("/calls/ice-servers", { retries: 1 })
       .then((data) => {
         relayServers = Array.isArray(data?.iceServers) ? data.iceServers : [];
+        relayState = relayServers.length ? "ready" : "none";
       })
       .catch(() => {
         /* direct connection only; retried before the next call */
@@ -58,6 +61,9 @@ export function loadIceServers() {
 export const iceServers = () => [STUN, ...relayServers];
 
 export const hasTurn = () => relayServers.length > 0;
+
+/** True only once the server has said it has no relay — never while still asking. */
+export const relayMissing = () => relayState === "none";
 
 /** Calls need a secure context, same as WebCrypto. */
 export function callsAvailable() {
