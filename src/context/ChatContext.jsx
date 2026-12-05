@@ -1348,6 +1348,8 @@ export function ChatProvider({ children }) {
         attachmentFileName: data.attachmentFileName || null,
         attachmentSize: data.attachmentSize ?? null,
         attachmentKind: data.attachmentKind || null,
+        /* A call record ("Missed voice call"), written by the server when a call ends. */
+        callInfo: data.callInfo || null,
         /* An attachment is decrypted lazily, so the pieces needed to do it later
            have to survive on the message itself. */
         ciphertext: data.ciphertext,
@@ -1362,7 +1364,8 @@ export function ChatProvider({ children }) {
         socket.emit("message-read", { chatId: incomingChatId });
       }
 
-      if (!isMine && (!isActive || document.hidden)) {
+      // A call record needs no pop-up: the call itself was the notification.
+      if (!isMine && !data.callInfo && (!isActive || document.hidden)) {
         const senderName = data.sender || "New message";
         toast.push({
           title: senderName,
@@ -1385,7 +1388,8 @@ export function ChatProvider({ children }) {
          client hasn't seen yet. */
       const patched = patchChatRow(incomingChatId, {
         preview: message,
-        bumpUnread: !isMine && !isActive,
+        // Like the server: a missed call is unread, a call you took isn't.
+        bumpUnread: !isMine && !isActive && data.callInfo?.outcome !== "completed",
         clearUnread: isActive,
       });
       if (!patched) loadChats();

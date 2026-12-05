@@ -59,7 +59,7 @@ final class IncomingCall {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
 
         NotificationChannel ring = new NotificationChannel(RING_CHANNEL, "Incoming calls", NotificationManager.IMPORTANCE_HIGH);
-        ring.setDescription("Rings for incoming voice calls");
+        ring.setDescription("Rings for incoming voice and video calls");
         Uri ringtone = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
         ring.setSound(
             ringtone,
@@ -77,7 +77,7 @@ final class IncomingCall {
         manager.createNotificationChannel(missed);
     }
 
-    static void show(Context context, String callId, String caller, String chatId) {
+    static void show(Context context, String callId, String caller, String chatId, boolean video) {
         if (callId == null || handled.contains(callId)) return;
         ensureChannels(context);
         String name = caller == null || caller.isEmpty() ? "Someone" : caller;
@@ -100,7 +100,7 @@ final class IncomingCall {
             .setSmallIcon(R.drawable.ic_launcher_brand_foreground)
             .setColor(0xFF6366F1)
             .setContentTitle(name)
-            .setContentText("Incoming voice call")
+            .setContentText(video ? "Incoming video call" : "Incoming voice call")
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
@@ -108,7 +108,7 @@ final class IncomingCall {
             .setAutoCancel(false)
             .setTimeoutAfter(RING_MS)
             .setContentIntent(open)
-            .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer))
+            .setStyle(NotificationCompat.CallStyle.forIncomingCall(person, decline, answer).setIsVideo(video))
             // Pre-channel Android versions take sound and vibration from the notification.
             .setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))
             .setVibrate(VIBRATION);
@@ -149,14 +149,14 @@ final class IncomingCall {
         return wasRinging;
     }
 
-    static void showMissed(Context context, String callId, String caller, String chatId) {
+    static void showMissed(Context context, String callId, String caller, String chatId, boolean video) {
         ensureChannels(context);
         String name = caller == null || caller.isEmpty() ? "Someone" : caller;
         PendingIntent open = activityIntent(context, "open", callId, name, chatId, notificationId(callId) + 3);
         Notification notification = new NotificationCompat.Builder(context, MISSED_CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_brand_foreground)
             .setColor(0xFF6366F1)
-            .setContentTitle("Missed voice call")
+            .setContentTitle(video ? "Missed video call" : "Missed voice call")
             .setContentText(name)
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setAutoCancel(true)

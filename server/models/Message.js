@@ -101,6 +101,20 @@ ref:"User"
 }
 ],
 
+/**
+ * A call record ("Missed voice call", "Video call · 2:31"), written by the server
+ * when a call ends — never by a client, so nobody can fake one. Calls are
+ * metadata the server already sees, so these aren't encrypted.
+ */
+callInfo:{
+type:new mongoose.Schema({
+media:{ type:String, enum:["audio","video"], required:true },
+outcome:{ type:String, enum:["completed","missed","declined","busy","failed","unavailable"], required:true },
+duration:{ type:Number, default:0 } // seconds, for completed calls
+},{ _id:false }),
+default:undefined
+},
+
 createdAt:{
 type:Date,
 default:Date.now

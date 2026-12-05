@@ -9,11 +9,13 @@ import {
 } from "react";
 import {
   callsAvailable,
+  cameraTrack,
   createPeer,
-  getMicrophone,
+  getCallMedia,
   hasTurn,
   loadIceServers,
   stopStream,
+  tuneVideoSender,
 } from "../lib/webrtc";
 import { onCallAction, stopNativeRinging } from "../lib/callActions";
 import { id } from "../lib/format";
@@ -37,7 +39,7 @@ const RING_TIMEOUT_MS = 45000;
 const CONNECT_TIMEOUT_MS = 25000;
 
 /**
- * One 1:1 voice call at a time.
+ * One 1:1 call at a time, voice or video (`call.media`).
  *
  * States: idle → calling → ringing → connecting → active → ended
  *         idle → incoming → connecting → active → ended
@@ -54,6 +56,13 @@ export function CallProvider({ children }) {
   const [call, setCall] = useState(null);
   const [muted, setMuted] = useState(false);
   const [elapsed, setElapsed] = useState(0);
+  /* Video calls */
+  const [localStream, setLocalStream] = useState(null); // for your own preview
+  const [cameraOff, setCameraOff] = useState(false); // you turned it off
+  const [remoteCameraOff, setRemoteCameraOff] = useState(false); // they turned it off (or paused it)
+  const [facing, setFacing] = useState("user");
+  const cameraOffRef = useRef(false);
+  cameraOffRef.current = cameraOff;
 
   const peerRef = useRef(null);
   const localRef = useRef(null);
@@ -97,6 +106,10 @@ export function CallProvider({ children }) {
     pendingIceRef.current = [];
     setMuted(false);
     setElapsed(0);
+    setLocalStream(null);
+    setCameraOff(false);
+    setRemoteCameraOff(false);
+    setFacing("user");
   }, []);
 
   const finish = useCallback(
@@ -179,8 +192,11 @@ export function CallProvider({ children }) {
 
       peer.ontrack = (event) => {
         event.streams[0]?.getTracks().forEach((track) => remote.addTrack(track));
+        const video = event.track?.kind === "video";
         setCall((current) =>
-          current && current.callId === callId ? { ...current, hasRemote: true } : current
+          current && current.callId === callId
+            ? { ...current, hasRemote: true, hasRemoteVideo: current.hasRemoteVideo || video }
+            : current
         );
       };
 
@@ -248,8 +264,9 @@ export function CallProvider({ children }) {
 
   /* ---------------------------- placing ------------------------------- */
 
+  /** `options.video` places a video call. */
   const startCall = useCallback(
-    async (peerUser, chatId) => {
+    async (peerUser, chatId, options = {}) => {
       const peerUserId = id(peerUser);
       if (!socket || !peerUserId || callRef.current) return;
 
@@ -265,10 +282,12 @@ export function CallProvider({ children }) {
 
       const callId = `${myId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
+      const wantVideo = Boolean(options.video);
       setCall({
         callId,
         status: "calling",
         direction: "out",
+        media: wantVideo ? "video" : "audio",
         peerUser,
         chatId: chatId || null,
         startedAt: null,
@@ -276,21 +295,30 @@ export function CallProvider({ children }) {
       });
 
       try {
-        // Relay settings load alongside the mic prompt, so this adds no wait.
-        const [stream] = await Promise.all([getMicrophone(), loadIceServers()]);
+        // Relay settings load alongside the camera/mic prompt, so this adds no wait.
+        const [{ stream, cameraProblem }] = await Promise.all([getCallMedia(wantVideo), loadIceServers()]);
         localRef.current = stream;
+        setLocalStream(stream);
+        const media = stream.getVideoTracks().length ? "video" : "audio";
+        if (cameraProblem) toast.info("Camera unavailable", cameraProblem);
+        if (callRef.current?.callId !== callId) {
+          stopStream(stream); // hung up while the permission prompt was open
+          return;
+        }
+        setCall((current) => (current?.callId === callId ? { ...current, media } : current));
 
         const peer = buildPeer(callId, peerUserId);
         stream.getTracks().forEach((track) => peer.addTrack(track, stream));
 
-        const offer = await peer.createOffer({ offerToReceiveAudio: true });
+        const offer = await peer.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: media === "video" });
         await peer.setLocalDescription(offer);
+        if (media === "video") tuneVideoSender(peer);
 
         socket.emit("call:offer", {
           callId,
           to: peerUserId,
           chatId: chatId || null,
-          media: "audio",
+          media,
           sdp: JSON.stringify(peer.localDescription),
         });
 
@@ -317,9 +345,12 @@ export function CallProvider({ children }) {
     setCall((c) => (c ? { ...c, status: "connecting" } : c));
 
     try {
-      // Relay settings load alongside the mic prompt, so this adds no wait.
-      const [stream] = await Promise.all([getMicrophone(), loadIceServers()]);
+      // Relay settings load alongside the camera/mic prompt, so this adds no wait.
+      const video = current.media === "video";
+      const [{ stream, cameraProblem }] = await Promise.all([getCallMedia(video), loadIceServers()]);
       localRef.current = stream;
+      setLocalStream(stream);
+      if (cameraProblem) toast.info("Camera unavailable", cameraProblem);
 
       const peer = buildPeer(current.callId, peerUserId);
       stream.getTracks().forEach((track) => peer.addTrack(track, stream));
@@ -329,6 +360,11 @@ export function CallProvider({ children }) {
 
       const answer = await peer.createAnswer();
       await peer.setLocalDescription(answer);
+      if (video) tuneVideoSender(peer);
+      // Their video call, our camera failed: they see a picture, not a black box.
+      if (video && !stream.getVideoTracks().length) {
+        socket.emit("call:camera", { callId: current.callId, to: peerUserId, off: true });
+      }
 
       // Stop this account's other tabs from ringing.
       socket.emit("call:claim", { callId: current.callId });
@@ -371,6 +407,85 @@ export function CallProvider({ children }) {
     setMuted(next);
   }, [muted]);
 
+  /** Tell the other side our camera is off/on, so they show a picture instead of a frozen frame. */
+  const announceCamera = useCallback(
+    (off) => {
+      const current = callRef.current;
+      if (current) socket?.emit("call:camera", { callId: current.callId, to: id(current.peerUser), off });
+    },
+    [socket]
+  );
+
+  const toggleCamera = useCallback(() => {
+    const tracks = localRef.current?.getVideoTracks() || [];
+    if (!tracks.length) return;
+    const next = !cameraOffRef.current;
+    tracks.forEach((track) => {
+      track.enabled = !next;
+    });
+    setCameraOff(next);
+    announceCamera(next);
+  }, [announceCamera]);
+
+  /** Front ↔ back camera, without renegotiating: the new track replaces the old one in place. */
+  const switchingRef = useRef(false);
+  const switchCamera = useCallback(async () => {
+    const stream = localRef.current;
+    const peer = peerRef.current;
+    const old = stream?.getVideoTracks()[0];
+    if (!stream || !old || switchingRef.current) return;
+    switchingRef.current = true;
+    const next = facing === "user" ? "environment" : "user";
+    old.stop(); // most phones can't open both cameras at once
+    let track = null;
+    let nowFacing = next;
+    try {
+      track = await cameraTrack(next);
+    } catch {
+      nowFacing = facing;
+      try {
+        track = await cameraTrack(facing); // no other camera: get the old one back
+      } catch {
+        track = null;
+      }
+    }
+    try {
+      stream.removeTrack(old);
+      if (track) {
+        track.enabled = !cameraOffRef.current;
+        stream.addTrack(track);
+        const sender =
+          peer?.getSenders().find((item) => item.track === old) ||
+          peer?.getTransceivers().find((item) => item.receiver?.track?.kind === "video")?.sender;
+        await sender?.replaceTrack(track);
+        setFacing(nowFacing);
+        if (nowFacing !== next) toast.info("Only one camera", "This device has no other camera to switch to.");
+      } else {
+        setCameraOff(true);
+        announceCamera(true);
+        toast.error("Camera stopped", "It couldn't be restarted.");
+      }
+      setLocalStream(new MediaStream(stream.getTracks())); // the preview picks up the new track
+    } finally {
+      switchingRef.current = false;
+    }
+  }, [facing, toast, announceCamera]);
+
+  /* Leaving the app pauses the camera (Android would freeze it anyway); coming back resumes it. */
+  useEffect(() => {
+    const onVisibility = () => {
+      const tracks = localRef.current?.getVideoTracks() || [];
+      if (!callRef.current || !tracks.length || cameraOffRef.current) return;
+      const hidden = document.visibilityState === "hidden";
+      tracks.forEach((track) => {
+        track.enabled = !hidden;
+      });
+      announceCamera(hidden);
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => document.removeEventListener("visibilitychange", onVisibility);
+  }, [announceCamera]);
+
   /* --------------------------- signalling ----------------------------- */
 
   useEffect(() => {
@@ -399,6 +514,7 @@ export function CallProvider({ children }) {
           profilePic: data.fromAvatar || null,
         },
         chatId: data.chatId || null,
+        media: data.media === "video" ? "video" : "audio",
         offer: data.sdp,
         startedAt: null,
         hasRemote: false,
@@ -516,6 +632,11 @@ export function CallProvider({ children }) {
       }
     };
 
+    const onCamera = (data) => {
+      if (callRef.current?.callId === data.callId) setRemoteCameraOff(Boolean(data.off));
+    };
+
+    socket.on("call:camera", onCamera);
     socket.on("call:incoming", onIncoming);
     socket.on("call:ringing", onRinging);
     socket.on("call:answered", onAnswered);
@@ -526,6 +647,7 @@ export function CallProvider({ children }) {
     socket.on("call:taken", onTaken);
 
     return () => {
+      socket.off("call:camera", onCamera);
       socket.off("call:incoming", onIncoming);
       socket.off("call:ringing", onRinging);
       socket.off("call:answered", onAnswered);
@@ -600,14 +722,20 @@ export function CallProvider({ children }) {
       muted,
       elapsed,
       remoteStream: remoteRef.current,
+      localStream,
+      cameraOff,
+      remoteCameraOff,
+      facing,
       startCall,
       acceptCall,
       declineCall,
       hangUp,
       toggleMute,
+      toggleCamera,
+      switchCamera,
       available: callsAvailable(),
     }),
-    [call, muted, elapsed, startCall, acceptCall, declineCall, hangUp, toggleMute]
+    [call, muted, elapsed, localStream, cameraOff, remoteCameraOff, facing, startCall, acceptCall, declineCall, hangUp, toggleMute, toggleCamera, switchCamera]
   );
 
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;

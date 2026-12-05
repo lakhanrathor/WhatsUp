@@ -60,6 +60,19 @@ export default function ChatHeader({
   const headSeed = chat ? chatAvatarSeed(chat, userId) : partner?._id;
   const zoomable = hasPhoto(headPhoto);
 
+  /** Voice or video. Group calls need a media server; 1:1 is peer-to-peer. */
+  const placeCall = (video) => {
+    if (isGroup) {
+      toast.info(
+        "Group calls aren't available yet",
+        "Voice and video calls work in direct chats for now."
+      );
+      return;
+    }
+    if (!partner) return;
+    startCall(partner, chat ? chat._id : null, { video });
+  };
+
   const subtitle = (() => {
     if (typingNames.length) {
       return (
@@ -274,18 +287,7 @@ export default function ChatHeader({
           type="button"
           className="icon-btn"
           disabled={Boolean(call)}
-          onClick={() => {
-            /* Group calls need a media server; 1:1 is peer-to-peer. */
-            if (isGroup) {
-              toast.info(
-                "Group calls aren't available yet",
-                "Voice calls work in direct chats for now."
-              );
-              return;
-            }
-            if (!partner) return;
-            startCall(partner, chat ? chat._id : null);
-          }}
+          onClick={() => placeCall(false)}
           aria-label="Voice call"
           title={call ? "Already on a call" : "Voice call"}
         >
@@ -294,9 +296,10 @@ export default function ChatHeader({
         <button
           type="button"
           className="icon-btn"
-          onClick={() => toast.info("Video calls aren't available yet", "Coming in a future release.")}
+          disabled={Boolean(call)}
+          onClick={() => placeCall(true)}
           aria-label="Video call"
-          title="Video call"
+          title={call ? "Already on a call" : "Video call"}
         >
           <Icon name="video" size={18} />
         </button>

@@ -82,7 +82,7 @@ const ATTACHMENT_FIELDS = {
  * attachment — a picture sent with no caption has no text at all.
  */
 function bodyRequired() {
-  return !this.encrypted && !this.attachmentUrl;
+  return !this.encrypted && !this.attachmentUrl && !this.callInfo?.outcome;
 }
 
 /** Copy a validated attachment onto a Mongoose document. */

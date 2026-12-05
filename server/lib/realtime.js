@@ -87,7 +87,7 @@ function audienceFor(chat, message) {
  * envelope — so nobody has to re-download a conversation just because one
  * message arrived.
  */
-function broadcastMessage(io, chat, message, sender) {
+function broadcastMessage(io, chat, message, sender, { push = true } = {}) {
   if (!io) return;
 
   const audience = audienceFor(chat, message);
@@ -119,6 +119,7 @@ function broadcastMessage(io, chat, message, sender) {
     attachmentFileName: message.attachmentFileName || null,
     attachmentSize: message.attachmentSize ?? null,
     attachmentKind: message.attachmentKind || null,
+    callInfo: message.callInfo || null,
   };
 
   if (message.encrypted) {
@@ -152,7 +153,7 @@ function broadcastMessage(io, chat, message, sender) {
   emitToUsers(io, uninformed, "chat:refresh", { chatId: String(chat._id) });
 
   // Wake recipients' phones. Only the audience, never the sender.
-  pushMessage(
+  if (push) pushMessage(
     audience.map(idOf).filter((id) => id !== base.senderId),
     { chat, message, senderName: base.sender }
   );

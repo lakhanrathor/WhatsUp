@@ -7,7 +7,9 @@ import { isEmojiOnly } from "../../lib/emoji";
 import { useStickers } from "../../context/StickerContext";
 import { hasPhoto, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
-import { isRestricted, restrictionLabel } from "../../lib/chat";
+import { chatPartner, isRestricted, restrictionLabel } from "../../lib/chat";
+import { callSummary } from "../../lib/callHistory";
+import { useCall } from "../../context/CallContext";
 
 const LONG_PRESS_MS = 480;
 
@@ -82,8 +84,10 @@ function MessageRow({
   const onOpenThread = () => openThreadFor(message);
   const onRetry = retryById && (() => retryById(id(message)));
   const onDiscard = discardById && (() => discardById(id(message)));
-  const onReply = replyTo && (() => replyTo(message));
-  const onForward = forwardMessage && (() => forwardMessage(message));
+  /* A call record can't be replied to or forwarded — it isn't something anyone said. */
+  const isCall = Boolean(message.callInfo);
+  const onReply = !isCall && replyTo && (() => replyTo(message));
+  const onForward = !isCall && forwardMessage && (() => forwardMessage(message));
 
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
@@ -326,6 +330,7 @@ function MessageRow({
               ? "bubble--media"
               : "",
             asSticker ? "bubble--sticker" : "",
+            isCall ? "bubble--call" : "",
           ]
             .filter(Boolean)
             .join(" ")}
@@ -371,7 +376,9 @@ function MessageRow({
             </span>
           )}
 
-          {message.decryptError ? (
+          {isCall ? (
+            <CallRecord message={message} chat={chat} userId={userId} />
+          ) : message.decryptError ? (
             <span className="bubble__undecryptable">
               <Icon name="lock" size={13} />
               {message.decryptError === "locked"
@@ -392,7 +399,7 @@ function MessageRow({
 
           <span className="bubble__meta">
             {formatClock(message.createdAt)}
-            {isMine && <Ticks status={message.status} />}
+            {isMine && !isCall && <Ticks status={message.status} />}
           </span>
 
           {restricted && !message.pending && !message.failed && (
@@ -443,7 +450,7 @@ function MessageRow({
       </div>
 
       <div className="msg-row__tools">
-        {!message.pending && !message.failed && (
+        {!message.pending && !message.failed && !isCall && (
           <>
             <button
               type="button"
@@ -500,6 +507,42 @@ function MessageRow({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * A call in the history: icon, "Missed voice call" / "Video call · 2:31", and a
+ * tap to call back the same way. Its own component so only these rows follow
+ * call state, not every message.
+ */
+function CallRecord({ message, chat, userId }) {
+  const { call, startCall } = useCall();
+  const summary = callSummary(message, userId);
+  if (!summary) return null;
+  const partner = chat ? chatPartner(chat, userId) : null;
+  const canCallBack = Boolean(partner) && !call && chat?.type !== "group";
+  return (
+    <button
+      type="button"
+      className={`call-record ${summary.missed ? "call-record--missed" : ""}`}
+      onClick={(event) => {
+        event.stopPropagation();
+        if (canCallBack) startCall(partner, id(chat), { video: summary.video });
+      }}
+      disabled={!canCallBack}
+      title={canCallBack ? `Call back (${summary.video ? "video" : "voice"})` : undefined}
+    >
+      <span className="call-record__icon">
+        <Icon name={summary.video ? "video" : summary.missed ? "phoneOff" : "phone"} size={17} />
+        <span className="call-record__arrow" aria-hidden="true">
+          {summary.outgoing ? "↗" : "↙"}
+        </span>
+      </span>
+      <span className="call-record__text">
+        <span className="call-record__title">{summary.title}</span>
+        {summary.detail && <span className="call-record__detail">{summary.detail}</span>}
+      </span>
+    </button>
   );
 }
 

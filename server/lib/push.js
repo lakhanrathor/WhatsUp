@@ -210,17 +210,20 @@ const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stoppe
  * An incoming call. Phones that ring natively (v1.0.4+) get a data-only push their
  * call service turns into a ringing call screen; older installs get a notification.
  */
-async function pushCall(calleeId, { callId, callerName, chatId }) {
+async function pushCall(calleeId, { callId, callerName, chatId, media = "audio" }) {
   const [user] = await tokensOf([calleeId]);
   if (!user) return;
   const ring = user.ringTokens || [];
   const plain = (user.pushTokens || []).filter((token) => !ring.includes(token));
 
   await Promise.all([
-    send(ring, { data: { type: "call", callId, callerName, chatId }, ttlSeconds: CALL_TTL_SECONDS }),
+    send(ring, { data: { type: "call", callId, callerName, chatId, media }, ttlSeconds: CALL_TTL_SECONDS }),
     send(plain, {
-      notification: { title: "Incoming call", body: `${callerName} is calling you` },
-      data: { type: "call", callId, chatId },
+      notification: {
+        title: media === "video" ? "Incoming video call" : "Incoming call",
+        body: media === "video" ? `${callerName} is video calling you` : `${callerName} is calling you`,
+      },
+      data: { type: "call", callId, chatId, media },
       ttlSeconds: CALL_TTL_SECONDS,
       androidNotification: { channelId: "calls", tag: `call:${callId}`, icon: "ic_launcher_brand_foreground", color: "#6366F1" },
     }),
@@ -231,10 +234,10 @@ async function pushCall(calleeId, { callId, callerName, chatId }) {
  * Stop a ringing phone. reason "missed" (caller gave up) also leaves a missed-call
  * notification; "answered" / "declined" (handled on another device) just stop it.
  */
-async function pushCallEnded(calleeId, { callId, callerName, chatId, reason }) {
+async function pushCallEnded(calleeId, { callId, callerName, chatId, reason, media = "audio" }) {
   const [user] = await tokensOf([calleeId]);
   await send(user?.ringTokens || [], {
-    data: { type: "call-ended", callId, callerName, chatId, reason },
+    data: { type: "call-ended", callId, callerName, chatId, reason, media },
     ttlSeconds: CALL_TTL_SECONDS,
   });
 }

@@ -18,7 +18,7 @@ public class CallMessagingService extends MessagingService {
         String type = data.get("type");
 
         if ("call".equals(type)) {
-            IncomingCall.show(this, data.get("callId"), data.get("callerName"), data.get("chatId"));
+            IncomingCall.show(this, data.get("callId"), data.get("callerName"), data.get("chatId"), "video".equals(data.get("media")));
             return;
         }
         // Data-only message pushes (v1.0.6+ installs) carry a title; older-style ones go to the plugin.
@@ -31,7 +31,7 @@ public class CallMessagingService extends MessagingService {
             boolean wasRinging = IncomingCall.cancel(this, callId);
             // Still ringing when the caller gave up means nobody here picked it up.
             if (wasRinging && "missed".equals(data.get("reason"))) {
-                IncomingCall.showMissed(this, callId, data.get("callerName"), data.get("chatId"));
+                IncomingCall.showMissed(this, callId, data.get("callerName"), data.get("chatId"), "video".equals(data.get("media")));
             }
             return;
         }

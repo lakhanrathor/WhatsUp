@@ -1864,3 +1864,203 @@
     }
   }
 }
+
+/* ==========================================================================
+   Video call (full screen)
+   ========================================================================== */
+
+.vcall {
+  position: fixed;
+  inset: 0;
+  z-index: 120; /* above everything: a video call takes the whole screen */
+  background: #000;
+  color: #fff;
+  overflow: hidden;
+  animation: call-in var(--dur) var(--ease-spring);
+}
+
+.vcall__main {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #000;
+}
+
+.vcall__video--mirror {
+  transform: scaleX(-1); /* your front camera, like a mirror */
+}
+
+.vcall__placeholder,
+.vcall__off {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  background: radial-gradient(circle at 50% 40%, #2a2f45, #0b0d14 70%);
+  color: rgba(255, 255, 255, 0.78);
+  font-size: var(--text-sm);
+}
+
+.vcall__top {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: calc(env(safe-area-inset-top, 0px) + var(--sp-5)) var(--sp-4) var(--sp-8);
+  background: linear-gradient(rgba(0, 0, 0, 0.55), transparent);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.6);
+  pointer-events: none;
+}
+
+.vcall__name {
+  font-size: var(--text-lg);
+  font-weight: 700;
+}
+
+.vcall__status {
+  font-size: var(--text-sm);
+  opacity: 0.85;
+}
+
+.vcall__status--live {
+  font-variant-numeric: tabular-nums;
+}
+
+.vcall__self {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + var(--sp-5));
+  right: var(--sp-4);
+  width: clamp(96px, 26vw, 200px);
+  aspect-ratio: 3 / 4;
+  border-radius: var(--r-lg);
+  overflow: hidden;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+  border: 2px solid rgba(255, 255, 255, 0.25);
+  background: #000;
+}
+
+.vcall__self-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.vcall__controls {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-8) var(--sp-4) calc(env(safe-area-inset-bottom, 0px) + var(--sp-6));
+  background: linear-gradient(transparent, rgba(0, 0, 0, 0.6));
+}
+
+.vcall__btn {
+  width: 54px;
+  height: 54px;
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+  backdrop-filter: blur(8px);
+}
+
+.vcall__btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.26);
+}
+
+.vcall__btn:disabled {
+  opacity: 0.4;
+}
+
+/* Muted / camera off: shown as "on" in white so the state is unmistakable. */
+.vcall__btn--on {
+  background: #fff;
+  color: #111;
+}
+
+.vcall__btn--on:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.85);
+}
+
+.vcall__end {
+  width: 62px;
+  height: 62px;
+}
+
+/* ==========================================================================
+   Call history in the chat
+   ========================================================================== */
+
+.call-record {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  min-width: 190px;
+  padding: 2px 4px 2px 0;
+  color: inherit;
+  text-align: left;
+}
+
+.call-record:disabled {
+  cursor: default;
+}
+
+.call-record__icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, currentColor 14%, transparent);
+}
+
+.call-record__arrow {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  font-size: 12px;
+  font-weight: 800;
+  line-height: 1;
+}
+
+.call-record__text {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.call-record__title {
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+
+.call-record__detail {
+  font-size: var(--text-xs);
+  opacity: 0.75;
+  font-variant-numeric: tabular-nums;
+}
+
+.call-record--missed .call-record__icon,
+.call-record--missed .call-record__title {
+  color: var(--danger-500, #ef4444);
+}
+
+.call-record--missed .call-record__icon {
+  background: color-mix(in srgb, var(--danger-500, #ef4444) 16%, transparent);
+}
+
+.call-record:not(:disabled):hover .call-record__icon {
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}

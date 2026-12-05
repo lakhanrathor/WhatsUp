@@ -4,6 +4,7 @@ import Icon from "../ui/Icon";
 import { Ticks } from "../chat/MessageRow";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { attachmentLabel } from "../../lib/attachments";
+import { callPreview } from "../../lib/callHistory";
 import { listTimestamp, sameId } from "../../lib/format";
 import {
   chatAvatarSeed,
@@ -80,7 +81,10 @@ export default function ChatListItem({
     return isGroup && last.senderId?.username ? `${last.senderId.username}: ` : "";
   };
 
-  if (last?.attachmentUrl) {
+  if (last?.callInfo) {
+    preview = callPreview(last, userId);
+    previewIsPlaceholder = false;
+  } else if (last?.attachmentUrl) {
     /* "📷 Photo" reads better than a filename, and an attachment sent with a
        caption shows the caption instead. */
     preview = `${prefixFor()}${last.text || attachmentLabel(last)}`;
@@ -152,7 +156,7 @@ export default function ChatListItem({
                 }}
               />
             )}
-            {lastIsMine && last.status && <Ticks status={last.status} />}
+            {lastIsMine && last.status && !last.callInfo && <Ticks status={last.status} />}
             {previewIsPlaceholder ? <em>{preview}</em> : preview}
           </span>
 
