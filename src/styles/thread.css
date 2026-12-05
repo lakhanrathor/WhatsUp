@@ -227,6 +227,26 @@
   max-width: 100%;
 }
 
+/* Your own replies are amber with dark text: the file row has to follow suit,
+   not keep the theme's dark card (dark-on-dark in dark mode). */
+.thread-msg--out .attach--file {
+  background: rgba(26, 18, 4, 0.12);
+  color: #1a1204;
+}
+
+.thread-msg--out .attach__ext {
+  background: #1a1204;
+  color: var(--lock-400);
+}
+
+.thread-msg--out .attach__action {
+  background: rgba(26, 18, 4, 0.14);
+}
+
+.thread-msg--out .attach__action:hover:not(:disabled) {
+  background: rgba(26, 18, 4, 0.24);
+}
+
 @media (max-width: 860px) {
   .thread-msgs {
     padding: var(--sp-3);
