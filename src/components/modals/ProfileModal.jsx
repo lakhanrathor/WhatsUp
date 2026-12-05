@@ -189,7 +189,7 @@ export default function ProfileModal({ open, onClose }) {
           <input
             ref={fileRef}
             type="file"
-            accept="image/png,image/jpeg,image/webp"
+            accept="image/*"
             onChange={pickFile}
             className="sr-only"
             tabIndex={-1}

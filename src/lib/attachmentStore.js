@@ -20,6 +20,15 @@ import { id } from "./format";
 const NativeFiles = registerPlugin("Files");
 export const hasNativeFiles = () => Capacitor.isNativePlatform() && Capacitor.isPluginAvailable("Files");
 
+/** The Android app before v1.0.7: its WebView can't save or open a file at all. */
+export class NeedsAppUpdate extends Error {
+  constructor() {
+    super("Update WhatsUp to open and save documents. Close the app and open it again to get the update.");
+    this.needsUpdate = true;
+  }
+}
+const oldApp = () => Capacitor.isNativePlatform() && !Capacitor.isPluginAvailable("Files");
+
 /** Types a browser tab can show itself; anything else would just download under a random name. */
 export const browserCanShow = (mimeType) =>
   /^(image|video|audio|text)\//.test(mimeType || "") || mimeType === "application/pdf";
@@ -136,6 +145,7 @@ export async function attachmentUrlOf(message, privateKey) {
  * saving it as "quarterly-report.pdf".
  */
 export async function saveAttachment(message, privateKey) {
+  if (oldApp()) throw new NeedsAppUpdate();
   if (hasNativeFiles()) {
     const { folder } = await NativeFiles.save(await nativePayload(message, privateKey));
     return { folder };
@@ -161,6 +171,7 @@ export async function saveAttachment(message, privateKey) {
  * @returns {Promise<"opened" | "saved">}
  */
 export async function openAttachment(message, privateKey, popup) {
+  if (oldApp()) throw new NeedsAppUpdate();
   if (hasNativeFiles()) {
     await NativeFiles.open(await nativePayload(message, privateKey));
     return "opened";

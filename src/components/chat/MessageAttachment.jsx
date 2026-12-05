@@ -109,7 +109,8 @@ export default function MessageAttachment({ message }) {
           onClick={async (event) => {
             event.stopPropagation();
             const result = await open();
-            if (result === "saved") toast.info("Downloaded", "Your browser can't show this kind of file, so it was saved instead.");
+            if (result?.problem) toast.error("Couldn't open it", result.problem);
+            else if (result === "saved") toast.info("Downloaded", "Your browser can't show this kind of file, so it was saved instead.");
           }}
           disabled={opening || saving || pending}
           aria-label={`Open ${name}`}
@@ -123,7 +124,8 @@ export default function MessageAttachment({ message }) {
           onClick={async (event) => {
             event.stopPropagation();
             const result = await save();
-            if (result?.folder) toast.success("Saved", `${name} is in ${result.folder}.`);
+            if (result?.problem) toast.error("Couldn't save it", result.problem);
+            else if (result?.folder) toast.success("Saved", `${name} is in ${result.folder}.`);
           }}
           disabled={opening || saving || pending}
           aria-label={`Save ${name}`}

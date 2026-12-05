@@ -87,33 +87,32 @@ export default function useAttachment(message) {
     // The store caches by message id, so re-running on a re-render is cheap.
   }, [isEncrypted, inlineMedia, visible, url, message, getKeys]);
 
-  /** Resolves to { folder } (where the app saved it; null in a browser), or null on failure. */
+  /**
+   * Resolves to { folder } (where the app saved it; null in a browser) or
+   * { problem } — shown as a pop-up by the caller, so the file row stays usable.
+   */
   const save = useCallback(async () => {
     setSaving(true);
-    setError("");
     try {
       return await saveAttachment(message, getKeys()?.privateKey);
     } catch (problem) {
-      setError(problem.message || "Couldn't download this file.");
-      return null;
+      return { problem: problem.message || "Couldn't save this file." };
     } finally {
       setSaving(false);
     }
   }, [message, getKeys]);
 
-  /** Resolves to "opened" | "saved" (a browser that can't show this type), or null on failure. */
+  /** Resolves to "opened" | "saved" (a browser that can't show this type), or { problem }. */
   const open = useCallback(async () => {
     // The tab has to open during the click itself, or popup blockers stop it.
     const popup =
       !hasNativeFiles() && browserCanShow(message?.attachmentMimeType) ? window.open("", "_blank") : null;
     setOpening(true);
-    setError("");
     try {
       return await openAttachment(message, getKeys()?.privateKey, popup);
     } catch (problem) {
       popup?.close();
-      setError(problem.message || "Couldn't open this file.");
-      return null;
+      return { problem: problem.message || "Couldn't open this file." };
     } finally {
       setOpening(false);
     }

@@ -14,6 +14,58 @@ const STAGE_PAD = 10;
  *
  * Only the framed region is exported, and only that is uploaded.
  */
+/** Load a Blob into an <img>; resolves { image, url } (the caller revokes url). */
+function loadBlobImage(blob) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(blob);
+    const image = new Image();
+    image.onload = () => resolve({ image, url });
+    image.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error("decode failed"));
+    };
+    image.src = url;
+  });
+}
+
+/**
+ * A picked photo, ready to crop. Tries the browser's own decoder, then
+ * createImageBitmap re-encoded as JPEG (copes with some files <img> refuses),
+ * and otherwise explains what went wrong in words a person can act on.
+ */
+async function loadPickedImage(file) {
+  if (!file.size) {
+    throw new Error(
+      "This photo isn't on your phone yet (it may be saved only in the cloud). Open it in your gallery first, then try again."
+    );
+  }
+  try {
+    return await loadBlobImage(file);
+  } catch {
+    /* try the next way */
+  }
+  if (typeof createImageBitmap === "function") {
+    try {
+      const bitmap = await createImageBitmap(file);
+      const canvas = document.createElement("canvas");
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d").drawImage(bitmap, 0, 0);
+      bitmap.close?.();
+      const jpeg = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+      if (jpeg) return await loadBlobImage(jpeg);
+    } catch {
+      /* fall through to the explanation */
+    }
+  }
+  const heic = /hei[cf]/i.test(file.type) || /\.(heic|heif)$/i.test(file.name || "");
+  throw new Error(
+    heic
+      ? "HEIC photos can't be used yet. Pick a JPG or PNG, or set your camera to save \"JPG\" / \"Most compatible\"."
+      : `That file couldn't be read as an image (${file.type || "unknown type"}). Try a JPG or PNG photo.`
+  );
+}
+
 export default function ImageCropModal({ open, file, onClose, onConfirm, busy }) {
   const stageRef = useRef(null);
   const imageRef = useRef(null);
@@ -36,21 +88,29 @@ export default function ImageCropModal({ open, file, onClose, onConfirm, busy })
     setAspect("square");
     setFrame(null);
 
-    const url = URL.createObjectURL(file);
-    const image = new Image();
-    image.onload = () => {
-      imageRef.current = image;
-      setNatural({ w: image.naturalWidth, h: image.naturalHeight });
-      setSource(url);
-    };
-    image.onerror = () => setError("That file couldn't be read as an image.");
-    image.src = url;
+    let cancelled = false;
+    let url = null;
+    loadPickedImage(file)
+      .then((loaded) => {
+        url = loaded.url;
+        if (cancelled) {
+          URL.revokeObjectURL(url);
+          return;
+        }
+        imageRef.current = loaded.image;
+        setNatural({ w: loaded.image.naturalWidth, h: loaded.image.naturalHeight });
+        setSource(url);
+      })
+      .catch((problem) => {
+        if (!cancelled) setError(problem.message);
+      });
 
     return () => {
+      cancelled = true;
       /* Clear the <img> before revoking: leaving it pointed at a dead blob URL
          makes the browser log a failed request when reopening the cropper. */
       setSource(null);
-      URL.revokeObjectURL(url);
+      if (url) URL.revokeObjectURL(url);
     };
   }, [open, file]);
 
