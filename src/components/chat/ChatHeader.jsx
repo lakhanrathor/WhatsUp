@@ -33,7 +33,7 @@ export default function ChatHeader({
 }) {
   const { isOnline } = useSocket();
   const { openPhoto } = usePhotoViewer();
-  const { startCall, call } = useCall();
+  const { startCall, call, videoCallsEnabled } = useCall();
   const { getKeys } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
@@ -293,6 +293,7 @@ export default function ChatHeader({
         >
           <Icon name="phone" size={18} />
         </button>
+        {videoCallsEnabled && (
         <button
           type="button"
           className="icon-btn"
@@ -303,6 +304,7 @@ export default function ChatHeader({
         >
           <Icon name="video" size={18} />
         </button>
+        )}
         </>
         )}
 

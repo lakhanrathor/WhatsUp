@@ -22,6 +22,7 @@ import { id } from "../lib/format";
 import { useAuth } from "./AuthContext";
 import { useSocket } from "./SocketContext";
 import { useToast } from "./ToastContext";
+import api from "../lib/api";
 
 const CallContext = createContext(null);
 
@@ -61,6 +62,8 @@ export function CallProvider({ children }) {
   const [cameraOff, setCameraOff] = useState(false); // you turned it off
   const [remoteCameraOff, setRemoteCameraOff] = useState(false); // they turned it off (or paused it)
   const [facing, setFacing] = useState("user");
+  /** Video calls can be switched off on the server (VIDEO_CALLS=off). */
+  const [videoCallsEnabled, setVideoCallsEnabled] = useState(true);
   const cameraOffRef = useRef(false);
   cameraOffRef.current = cameraOff;
 
@@ -298,7 +301,17 @@ export function CallProvider({ children }) {
 
       const callId = `${myId}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 
-      const wantVideo = Boolean(options.video);
+      let wantVideo = Boolean(options.video);
+      if (wantVideo) {
+        // Asked fresh each time, so switching video off on the server takes effect at once.
+        const config = await api.get("/app/config").catch(() => null);
+        if (config?.videoCalls === false) {
+          setVideoCallsEnabled(false);
+          toast.info("Video calls are off for now", "Voice calls still work.");
+          return;
+        }
+      }
+      if (callRef.current) return; // a call started while we were checking
       setCall({
         callId,
         status: "calling",
@@ -638,6 +651,11 @@ export function CallProvider({ children }) {
 
     const onUnavailable = (data) => {
       if (callRef.current?.callId !== data.callId) return;
+      if (data.reason === "video-off") {
+        setVideoCallsEnabled(false);
+        finish({ title: "Video calls are off for now", text: "Voice calls still work." });
+        return;
+      }
       finish({ title: "Unavailable", text: "They're not online right now." });
     };
 
@@ -704,6 +722,23 @@ export function CallProvider({ children }) {
     if (myId) loadIceServers();
   }, [myId]);
 
+  /* Whether video calls are switched on: checked on sign-in and whenever the app comes back to the front. */
+  useEffect(() => {
+    if (!myId) return undefined;
+    const check = () => {
+      if (document.visibilityState === "hidden") return;
+      api
+        .get("/app/config")
+        .then((config) => setVideoCallsEnabled(config?.videoCalls !== false))
+        .catch(() => {
+          /* keep the last answer */
+        });
+    };
+    check();
+    document.addEventListener("visibilitychange", check);
+    return () => document.removeEventListener("visibilitychange", check);
+  }, [myId]);
+
   /* ---- Android app (v1.0.4+): the native ringing call screen ---- */
 
   // Stop the phone ringing once this call is no longer just "incoming": answered, declined or ended.
@@ -754,9 +789,10 @@ export function CallProvider({ children }) {
       toggleMute,
       toggleCamera,
       switchCamera,
+      videoCallsEnabled,
       available: callsAvailable(),
     }),
-    [call, muted, elapsed, localStream, cameraOff, remoteCameraOff, facing, startCall, acceptCall, declineCall, hangUp, toggleMute, toggleCamera, switchCamera]
+    [call, muted, elapsed, localStream, cameraOff, remoteCameraOff, facing, startCall, acceptCall, declineCall, hangUp, toggleMute, toggleCamera, switchCamera, videoCallsEnabled]
   );
 
   return <CallContext.Provider value={value}>{children}</CallContext.Provider>;

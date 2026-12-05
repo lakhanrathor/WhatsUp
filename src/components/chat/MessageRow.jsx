@@ -516,7 +516,7 @@ function MessageRow({
  * call state, not every message.
  */
 function CallRecord({ message, chat, userId }) {
-  const { call, startCall } = useCall();
+  const { call, startCall, videoCallsEnabled } = useCall();
   const summary = callSummary(message, userId);
   if (!summary) return null;
   const partner = chat ? chatPartner(chat, userId) : null;
@@ -527,10 +527,11 @@ function CallRecord({ message, chat, userId }) {
       className={`call-record ${summary.missed ? "call-record--missed" : ""}`}
       onClick={(event) => {
         event.stopPropagation();
-        if (canCallBack) startCall(partner, id(chat), { video: summary.video });
+        // With video switched off, a video record calls back by voice.
+        if (canCallBack) startCall(partner, id(chat), { video: summary.video && videoCallsEnabled });
       }}
       disabled={!canCallBack}
-      title={canCallBack ? `Call back (${summary.video ? "video" : "voice"})` : undefined}
+      title={canCallBack ? `Call back (${summary.video && videoCallsEnabled ? "video" : "voice"})` : undefined}
     >
       <span className="call-record__icon">
         <Icon name={summary.video ? "video" : summary.missed ? "phoneOff" : "phone"} size={17} />

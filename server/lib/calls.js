@@ -55,6 +55,13 @@ async function ring(io, socket, onlineUsers, payload = {}) {
   if (!to || !callId || !short(payload.sdp, MAX_SDP)) return;
   if (to === from) return; // calling yourself is never meaningful
 
+  /* Switched off on the host (VIDEO_CALLS=off): refuse here, so even an app
+     running older code can't start one. Not recorded in the chat — nobody rang. */
+  if (payload.media === "video" && process.env.VIDEO_CALLS === "off") {
+    socket.emit("call:unavailable", { callId, reason: "video-off" });
+    return;
+  }
+
   /* Offline with no phone to wake: tell the caller now rather than let them listen to silence. */
   const online = onlineUsers.has(to);
   if (!online && !(await hasPushTokens(to))) {

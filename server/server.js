@@ -125,6 +125,16 @@ app.get("/api/app/latest", async (req, res) => {
   return res.json((await latestRelease()) || { version: null });
 });
 
+/**
+ * Feature switches, flipped from the host's settings without a code change.
+ * VIDEO_CALLS=off hides video calling in the app (the server refuses video
+ * calls too — see lib/calls.js), e.g. to save the call relay's monthly data.
+ */
+app.get("/api/app/config", (req, res) => {
+  res.set("Cache-Control", "no-store");
+  return res.json({ videoCalls: process.env.VIDEO_CALLS !== "off" });
+});
+
 /** Decline from the phone's ringing notification, where the app may not be running. */
 app.post("/api/calls/:callId/decline", requireAuth, (req, res) => {
   const declined = declineFromNotification(io, req.params.callId, req.userId);
