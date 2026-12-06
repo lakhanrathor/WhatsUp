@@ -92,7 +92,9 @@ export function encryptionStatusFor(chat, userId, keys) {
   }
 
   const members = activeMembersOf(chat);
-  if (members.length < 2) {
+  // "Message yourself" has one member and is sealed to your own key.
+  const selfChat = members.length === 1 && sameId(members[0], userId);
+  if (members.length < 2 && !selfChat) {
     return { encrypted: false, reason: "This conversation has no one else in it yet." };
   }
 
