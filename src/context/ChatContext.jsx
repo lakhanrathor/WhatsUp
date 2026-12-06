@@ -29,7 +29,7 @@ import {
 } from "../lib/chat";
 import { showDesktopNotification } from "../lib/prefs";
 import {
-  canEncryptChat,
+  encryptionStatusFor,
   canEncryptThread,
   clearPlaintextCache,
   forgetMessage,
@@ -486,22 +486,16 @@ export function ChatProvider({ children }) {
       let attachmentIv = null;
       let body = { text };
 
-      if (canEncryptChat(chat, userId, getKeys())) {
-        try {
-          const sealed = await sealForChat(text, chat, userId, audience, bytes);
-          body = sealed.payload;
-          if (bytes) {
-            bytes = sealed.attachmentBytes;
-            attachmentIv = sealed.attachmentIv;
-          }
-        } catch (error) {
-          /* Sending in the clear beats not sending at all — the chat's
-             encryption notice already tells the user which state they're in. */
-          console.warn("Falling back to an unencrypted message:", error.message);
-          body = { text };
-          bytes = attachment?.bytes || null;
-          attachmentIv = null;
-        }
+      // Encryption is required: never fall back to plaintext.
+      const status = encryptionStatusFor(chat, userId, getKeys());
+      if (!status.encrypted) {
+        throw new Error(status.reason || "This conversation can't be encrypted, so nothing was sent.");
+      }
+      const sealed = await sealForChat(text, chat, userId, audience, bytes);
+      body = sealed.payload;
+      if (bytes) {
+        bytes = sealed.attachmentBytes;
+        attachmentIv = sealed.attachmentIv;
       }
 
       if (attachment) {
@@ -1227,20 +1221,17 @@ export function ChatProvider({ children }) {
         let attachmentIv = null;
         const participants = thread.participants || [];
 
-        if (canEncryptThread(participants, getKeys())) {
-          try {
-            const sealed = await sealForThread(text, threadRecipients(participants), bytes);
-            body = sealed.payload;
-            if (bytes) {
-              bytes = sealed.attachmentBytes;
-              attachmentIv = sealed.attachmentIv;
-            }
-          } catch (error) {
-            console.warn("Sending thread reply unencrypted:", error.message);
-            body = { text };
-            bytes = attachment?.bytes || null;
-            attachmentIv = null;
-          }
+        // Encryption is required: never fall back to plaintext.
+        if (!canEncryptThread(participants, getKeys())) {
+          throw new Error(
+            "Someone in this private thread hasn't set up encryption yet, so nothing was sent. It works once they sign in again."
+          );
+        }
+        const sealed = await sealForThread(text, threadRecipients(participants), bytes);
+        body = sealed.payload;
+        if (bytes) {
+          bytes = sealed.attachmentBytes;
+          attachmentIv = sealed.attachmentIv;
         }
 
         if (attachment) {

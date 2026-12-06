@@ -7,6 +7,7 @@ const {
   forRecipient,
   validateAttachment,
   validateEncryptedPayload,
+  NOT_ENCRYPTED,
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
@@ -55,17 +56,14 @@ router.post("/schedule", async (req, res) => {
     const attachmentProblem = validateAttachment(req.body, { encrypted });
     if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
 
-    if (encrypted) {
-      const problem = validateEncryptedPayload({
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-      });
-      if (problem) return res.status(400).json({ message: problem });
-    } else if (!text && !req.body.attachmentUrl) {
-      return res.status(400).json({ message: "Missing required fields." });
-    }
+    if (!encrypted) return res.status(400).json({ message: NOT_ENCRYPTED });
+    const problem = validateEncryptedPayload({
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+    });
+    if (problem) return res.status(400).json({ message: problem });
 
     const when = new Date(scheduledFor);
     if (Number.isNaN(when.getTime())) {
@@ -82,17 +80,13 @@ router.post("/schedule", async (req, res) => {
       status: "scheduled",
     });
 
-    if (encrypted) {
-      applyEncryptedPayload(scheduledMessage, {
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-        cryptoVersion,
-      });
-    } else {
-      scheduledMessage.text = String(text || "").trim() ? text : undefined;
-    }
+    applyEncryptedPayload(scheduledMessage, {
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    });
 
     applyAttachment(scheduledMessage, req.body);
 
@@ -167,6 +161,9 @@ router.put("/:id", async (req, res) => {
         envelopes,
       });
       if (problem) return res.status(400).json({ message: problem });
+    } else if (text !== undefined || req.body.attachmentUrl) {
+      // A new body or file must arrive sealed.
+      return res.status(400).json({ message: NOT_ENCRYPTED });
     }
 
     const attachmentProblem = validateAttachment(req.body, { encrypted });
@@ -204,14 +201,6 @@ router.put("/:id", async (req, res) => {
         envelopes,
         cryptoVersion,
       });
-    } else if (text !== undefined) {
-      pending.text = text;
-      pending.encrypted = false;
-      pending.ciphertext = null;
-      pending.iv = null;
-      pending.ephemeralPublicKey = null;
-      pending.envelopes = undefined;
-      pending.cryptoVersion = 0;
     }
 
     /* Re-sealing an edited body invalidates the old ciphertext, so a re-sent

@@ -22,6 +22,7 @@ const {
   isHiddenFor,
   validateAttachment,
   validateEncryptedPayload,
+  NOT_ENCRYPTED,
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
@@ -266,21 +267,15 @@ router.post("/send-message", async (req, res) => {
     const attachmentProblem = validateAttachment(req.body, { encrypted });
     if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
 
-    /* Either an end-to-end encrypted payload, or plaintext. An attachment can
-       stand on its own, so it satisfies the "there must be a body" rule. */
-    if (encrypted) {
-      const problem = validateEncryptedPayload({
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-      });
-      if (problem) return res.status(400).json({ message: problem });
-    } else if (!req.body.attachmentUrl && !String(text || "").trim()) {
-      return res
-        .status(400)
-        .json({ message: "A message needs either text or an attachment." });
-    }
+    /* End-to-end encrypted payloads only: plaintext is refused. */
+    if (!encrypted) return res.status(400).json({ message: NOT_ENCRYPTED });
+    const problem = validateEncryptedPayload({
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+    });
+    if (problem) return res.status(400).json({ message: problem });
 
     /* Every database call crosses regions (server and DB aren't co-located), so
        independent reads go out together: the chat, the sender's profile for the
@@ -361,18 +356,13 @@ router.post("/send-message", async (req, res) => {
       forwarded: Boolean(forwarded),
     });
 
-    if (encrypted) {
-      applyEncryptedPayload(message, {
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-        cryptoVersion,
-      });
-    } else {
-      // An attachment with no caption legitimately has no text at all.
-      message.text = String(text || "").trim() ? text : undefined;
-    }
+    applyEncryptedPayload(message, {
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    });
 
     applyAttachment(message, req.body);
 

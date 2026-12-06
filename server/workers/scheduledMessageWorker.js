@@ -29,6 +29,12 @@ async function processScheduledMessages(io) {
       );
       if (!claimed) continue;
 
+      // Queued before encryption was required: never deliver it in the clear.
+      if (!claimed.encrypted) {
+        await ScheduledMessage.updateOne({ _id: claimed._id }, { status: "cancelled" });
+        continue;
+      }
+
       const chat = await Chat.findById(claimed.chatId);
       if (!chat) continue;
 
@@ -43,7 +49,7 @@ async function processScheduledMessages(io) {
 
       /* Carry the sealed body across untouched — the worker has no keys and
          never needs any. */
-      if (claimed.encrypted) {
+      {
         message.encrypted = true;
         message.ciphertext = claimed.ciphertext;
         message.iv = claimed.iv;
@@ -54,8 +60,6 @@ async function processScheduledMessages(io) {
           iv: envelope.iv,
         }));
         message.cryptoVersion = claimed.cryptoVersion || 1;
-      } else {
-        message.text = claimed.text;
       }
 
       /* The attachment was uploaded (and sealed) when the message was queued —

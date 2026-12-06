@@ -12,6 +12,7 @@ const {
   forRecipient,
   validateAttachment,
   validateEncryptedPayload,
+  NOT_ENCRYPTED,
 } = require("../lib/envelope");
 
 const { fail } = require("../lib/respond");
@@ -104,18 +105,15 @@ router.post("/send-message", async (req, res) => {
     const attachmentProblem = validateAttachment(req.body, { encrypted });
     if (attachmentProblem) return res.status(400).json({ message: attachmentProblem });
 
-    /* Sealed, or plaintext. A photo or document can be sent without a caption. */
-    if (encrypted) {
-      const problem = validateEncryptedPayload({
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-      });
-      if (problem) return res.status(400).json({ message: problem });
-    } else if (!req.body.attachmentUrl && (!text || !String(text).trim())) {
-      return res.status(400).json({ message: "A message needs either text or an attachment." });
-    }
+    /* Sealed only: plaintext is refused. */
+    if (!encrypted) return res.status(400).json({ message: NOT_ENCRYPTED });
+    const problem = validateEncryptedPayload({
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+    });
+    if (problem) return res.status(400).json({ message: problem });
 
     const thread = await Thread.findById(threadId);
     if (!thread) return res.status(404).json({ message: "Thread not found" });
@@ -123,18 +121,13 @@ router.post("/send-message", async (req, res) => {
 
     const message = new ThreadMessage({ threadId, senderId });
 
-    if (encrypted) {
-      applyEncryptedPayload(message, {
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes,
-        cryptoVersion,
-      });
-    } else {
-      // An attachment with no caption legitimately has no text at all.
-      message.text = String(text || "").trim() ? text : undefined;
-    }
+    applyEncryptedPayload(message, {
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes,
+      cryptoVersion,
+    });
 
     applyAttachment(message, req.body);
 

@@ -81,6 +81,10 @@ const ATTACHMENT_FIELDS = {
  * Body is required only when the document is neither encrypted nor carrying an
  * attachment — a picture sent with no caption has no text at all.
  */
+/** Every message must be end-to-end encrypted; plaintext is refused. */
+const NOT_ENCRYPTED =
+  "Messages must be end-to-end encrypted. Close and reopen the app, or sign in again.";
+
 function bodyRequired() {
   return !this.encrypted && !this.attachmentUrl && !this.callInfo?.outcome;
 }
@@ -193,6 +197,7 @@ function forRecipient(doc, userId) {
 }
 
 module.exports = {
+  NOT_ENCRYPTED,
   envelopeSchema,
   ENCRYPTED_FIELDS,
   ATTACHMENT_FIELDS,

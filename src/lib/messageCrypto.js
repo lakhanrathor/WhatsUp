@@ -109,7 +109,7 @@ export function encryptionStatusFor(chat, userId, keys) {
       encrypted: false,
       reason: `${listed} ${
         names.length === 1 ? "hasn't" : "haven't"
-      } set up encryption yet, so messages here are sent unencrypted. It turns on by itself once they sign in again.`,
+      } set up encryption yet, so messages can't be sent here until they sign in again.`,
     };
   }
 
