@@ -35,17 +35,19 @@ async function appTooOldForVideo() {
  */
 const STUN = { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] };
 let relayServers = [];
+let refreshAt = Infinity; // expiring logins (Cloudflare) say when to fetch again
 let loading = null;
 /** "unknown" until the server has answered once, then "ready" or "none". */
 let relayState = "unknown";
 
 export function loadIceServers() {
-  if (relayServers.length) return Promise.resolve();
+  if (relayServers.length && Date.now() < refreshAt) return Promise.resolve();
   if (!loading) {
     loading = api
       .get("/calls/ice-servers", { retries: 1 })
       .then((data) => {
         relayServers = Array.isArray(data?.iceServers) ? data.iceServers : [];
+        refreshAt = Number(data?.refreshAt) || Infinity;
         relayState = relayServers.length ? "ready" : "none";
       })
       .catch(() => {

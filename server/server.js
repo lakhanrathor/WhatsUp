@@ -150,18 +150,62 @@ app.post("/api/calls/:callId/decline", requireAuth, (req, res) => {
    either would make every relay login fail, so they're stripped. */
 const cleanEnv = (value) => String(value || "").trim().replace(/^["']+|["']+$/g, "").trim();
 
-app.get("/api/calls/ice-servers", requireAuth, (req, res) => {
+/* Metered (or any fixed TURN login): the same credential for everyone, no expiry. */
+function staticTurn() {
   const urls = (process.env.TURN_URLS || "")
     .split(",")
     .map(cleanEnv)
     .filter(Boolean);
   const username = cleanEnv(process.env.TURN_USERNAME);
   const credential = cleanEnv(process.env.TURN_CREDENTIAL);
+  return urls.length && username && credential ? [{ urls, username, credential }] : [];
+}
 
+const CLOUDFLARE_TTL_S = 24 * 60 * 60;
+
+/* Cloudflare TURN: a fresh login per request that expires on its own, so a leaked
+   one is useless after a day. Returns null when not set up or Cloudflare fails. */
+async function cloudflareTurn() {
+  const keyId = cleanEnv(process.env.CLOUDFLARE_TURN_KEY_ID);
+  const token = cleanEnv(process.env.CLOUDFLARE_TURN_API_TOKEN);
+  if (!keyId || !token) return null;
+  try {
+    const response = await fetch(
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ ttl: CLOUDFLARE_TTL_S }),
+        signal: AbortSignal.timeout(5000),
+      }
+    );
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const data = await response.json();
+    const servers = (Array.isArray(data?.iceServers) ? data.iceServers : [data?.iceServers])
+      .filter((server) => server?.username && server?.credential)
+      .map((server) => ({
+        // Port 53 is often blocked and only slows browsers down (Cloudflare's own advice).
+        urls: [].concat(server.urls).filter((url) => typeof url === "string" && !/:53(\?|$)/.test(url)),
+        username: server.username,
+        credential: server.credential,
+      }))
+      .filter((server) => server.urls.length);
+    if (!servers.length) throw new Error("no TURN servers in the reply");
+    return servers;
+  } catch (error) {
+    console.warn(`Cloudflare TURN failed, falling back: ${error.message}`);
+    return null;
+  }
+}
+
+app.get("/api/calls/ice-servers", requireAuth, async (req, res) => {
   res.set("Cache-Control", "no-store");
-  return res.json({
-    iceServers: urls.length && username && credential ? [{ urls, username, credential }] : [],
-  });
+  const cloudflare = await cloudflareTurn();
+  if (cloudflare) {
+    // Tell the app when to ask again: an hour before the login expires.
+    return res.json({ iceServers: cloudflare, refreshAt: Date.now() + (CLOUDFLARE_TTL_S - 60 * 60) * 1000 });
+  }
+  return res.json({ iceServers: staticTurn() });
 });
 
 /* --------------------- Built React app (production) --------------------- */
