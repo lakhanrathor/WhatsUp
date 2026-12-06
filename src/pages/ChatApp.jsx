@@ -165,6 +165,22 @@ export default function ChatApp() {
     else NativeApp.minimizeApp(); // like WhatsApp: leave the app running, don't exit
   };
 
+  /* ---- Keyboard: Escape closes the thread, then the chat ---- */
+  // On window, so dialogs, menus, pickers and the photo viewer (document listeners that stop it) go first.
+  const escapeRef = useRef(null);
+  escapeRef.current = () => {
+    if (thread) closeThread();
+    else if (chatOpen) requestCloseChat();
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === "Escape" && !event.isComposing) escapeRef.current();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
   useEffect(() => {
     if (!Capacitor.isNativePlatform()) return undefined;
     const listener = NativeApp.addListener("backButton", () => backRef.current());

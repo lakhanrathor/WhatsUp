@@ -11,7 +11,9 @@ export function useDismiss(open, onDismiss) {
       if (ref.current && !ref.current.contains(event.target)) onDismiss?.();
     };
     const onKeyDown = (event) => {
-      if (event.key === "Escape") onDismiss?.();
+      if (event.key !== "Escape") return;
+      event.stopPropagation(); // so the window-level Escape doesn't also close the chat
+      onDismiss?.();
     };
 
     document.addEventListener("mousedown", onPointerDown);
