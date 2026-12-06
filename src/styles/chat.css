@@ -1438,8 +1438,8 @@
   z-index: 30;
   display: flex;
   flex-direction: column;
-  max-width: 392px;
-  height: 366px;
+  max-width: 400px;
+  height: 420px;
   border-radius: var(--r-lg);
   background: var(--surface);
   border: 1px solid var(--border);
@@ -1468,9 +1468,11 @@
 }
 
 .emoji__body {
+  /* relative: section offsetTop is measured from here for the tab jumps. */
+  position: relative;
   flex: 1;
   min-height: 0;
-  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+  padding: var(--sp-2) var(--sp-2) var(--sp-3);
   /* Don't let a flick inside the grid scroll the conversation behind it. */
   overscroll-behavior: contain;
 }
@@ -1497,8 +1499,7 @@
 
 .emoji__grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(38px, 1fr));
-  gap: 2px;
+  grid-template-columns: repeat(8, 1fr);
 }
 
 .emoji__btn {
@@ -1507,14 +1508,51 @@
   place-items: center;
   aspect-ratio: 1;
   border-radius: var(--r-sm);
-  font-size: 24px;
+  /* Fill the cell like a phone keyboard's picker; shrinks on very narrow screens. */
+  font-size: min(32px, 8vw);
   line-height: 1;
   transition: background-color var(--dur-fast) var(--ease), transform var(--dur-fast) var(--ease);
 }
 
 .emoji__btn:hover {
   background: var(--surface-hover);
-  transform: scale(1.18);
+  transform: scale(1.1);
+}
+
+.emoji__btn:active {
+  transform: scale(0.9);
+}
+
+.emoji__tabs {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--sp-1) var(--sp-2);
+  border-top: 1px solid var(--border);
+}
+
+.emoji__tab {
+  display: grid;
+  place-items: center;
+  flex: 1;
+  max-width: 40px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  color: var(--text-3);
+  transition: background-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.emoji__tab:hover {
+  color: var(--text);
+}
+
+.emoji__tab--active {
+  background: var(--surface-hover);
+  color: var(--text);
+}
+
+.emoji__tab:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
 }
 
 .emoji__btn:focus-visible {
@@ -1565,11 +1603,17 @@
 }
 
 @media (max-width: 560px) {
+  /* Full-width panel docked on the composer, like a phone keyboard's picker. */
   .emoji {
-    left: var(--sp-2);
-    right: var(--sp-2);
+    left: 0;
+    right: 0;
+    bottom: 100%;
     max-width: none;
-    height: min(52vh, 340px);
+    height: min(55vh, 400px);
+    border-radius: var(--r-lg) var(--r-lg) 0 0;
+    border-left: 0;
+    border-right: 0;
+    transform-origin: bottom center;
   }
 }
 

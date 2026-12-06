@@ -8,10 +8,8 @@ import { CATEGORIES, STICKERS, recentEmoji, rememberEmoji } from "../../lib/emoj
 /**
  * Emoji and sticker tray for the composer.
  *
- * Deliberately plain: it opens straight onto the emoji, with no search box and no
- * row of category tabs to aim at. Everything is one scroll with sticky headings,
- * and the emoji you've used most recently sit at the top — which is the shortest
- * path for the picks people actually repeat.
+ * One scroll with sticky headings, recently used first, and a tab bar along the
+ * bottom that jumps to a category and follows along as you scroll.
  *
  * `onPick` inserts into the draft; `onSendSticker` sends an emoji sticker on its
  * own; `onSendSaved` sends one from the user's own collection.
@@ -23,13 +21,41 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
 
   const ref = useDismiss(open, onClose);
   const fileRef = useRef(null);
+  const bodyRef = useRef(null);
+  const [active, setActive] = useState(null);
 
   /* Always come back to the emoji, and pick up recents saved since last time. */
   useEffect(() => {
     if (!open) return;
     setMode("emoji");
     setRecent(recentEmoji());
+    setActive(null);
   }, [open]);
+
+  const sections = () => [...(bodyRef.current?.querySelectorAll("[data-section]") || [])];
+
+  const jumpTo = (id) => {
+    const target = sections().find((node) => node.dataset.section === id);
+    if (target) bodyRef.current.scrollTo({ top: target.offsetTop });
+    setActive(id);
+  };
+
+  /* The highlighted tab is the last section whose top has scrolled past. */
+  const onScroll = () => {
+    if (mode !== "emoji") return;
+    const body = bodyRef.current;
+    const top = body.scrollTop + 8;
+    // At the very bottom the last (short) section can never reach the top, so pick it directly.
+    const atEnd = body.scrollTop + body.clientHeight >= body.scrollHeight - 2;
+    const current = atEnd ? sections().pop() : sections().filter((node) => node.offsetTop <= top).pop();
+    if (current) setActive(current.dataset.section);
+  };
+
+  const tabs = [
+    ...(recent.length ? [{ id: "recent", label: "Recently used", icon: "clock" }] : []),
+    ...CATEGORIES,
+  ];
+  const activeId = active || tabs[0].id;
 
   const choose = (emoji) => {
     setRecent(rememberEmoji(emoji));
@@ -75,7 +101,7 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
         </button>
       </div>
 
-      <div className="emoji__body scroll-y">
+      <div className="emoji__body scroll-y" ref={bodyRef} onScroll={onScroll}>
         {mode === "stickers" ? (
           <>
             <input
@@ -140,7 +166,7 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
         ) : (
           <>
             {recent.length > 0 && (
-              <>
+              <div data-section="recent">
                 <div className="emoji__label">Recently used</div>
                 <div className="emoji__grid">
                   {recent.map((emoji) => (
@@ -154,11 +180,11 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
                     </button>
                   ))}
                 </div>
-              </>
+              </div>
             )}
 
             {CATEGORIES.map((category) => (
-              <div key={category.id}>
+              <div key={category.id} data-section={category.id}>
                 <div className="emoji__label">{category.label}</div>
                 <div className="emoji__grid">
                   {category.emoji.map(([emoji, keywords]) => (
@@ -179,6 +205,25 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
           </>
         )}
       </div>
+
+      {mode === "emoji" && (
+        <div className="emoji__tabs" role="tablist" aria-label="Emoji categories">
+          {tabs.map((tab) => (
+            <button
+              type="button"
+              key={tab.id}
+              role="tab"
+              aria-selected={activeId === tab.id}
+              aria-label={tab.label}
+              title={tab.label}
+              className={`emoji__tab ${activeId === tab.id ? "emoji__tab--active" : ""}`}
+              onClick={() => jumpTo(tab.id)}
+            >
+              <Icon name={tab.icon} size={18} />
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
