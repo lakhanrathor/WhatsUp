@@ -549,3 +549,58 @@ export async function decryptAttachment(payload, sealedBytes, privateKey) {
     sealedBytes
   );
 }
+
+/* ======================================================================== */
+/*  Call-setup proof                                                         */
+/* ======================================================================== */
+
+/**
+ * Calls are encrypted by WebRTC (DTLS-SRTP), but the two phones learn each
+ * other's DTLS key fingerprints through the server, which could swap them and
+ * sit in the middle. Each side therefore MACs its fingerprints with a key from
+ * static ECDH between the two identity keys: only the two people can make or
+ * check it. The server holds only public keys, so it can't forge one.
+ */
+async function callProofKey(privateKey, peerPublicKey) {
+  const shared = await subtle().deriveBits(
+    { name: "ECDH", public: await importPublicKey(peerPublicKey) },
+    privateKey,
+    256
+  );
+  const hkdfKey = await subtle().importKey("raw", shared, "HKDF", false, ["deriveKey"]);
+  return subtle().deriveKey(
+    { name: "HKDF", hash: KDF_HASH, salt: new Uint8Array(32), info: encoder.encode("whatsup-call-proof-v1") },
+    hkdfKey,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign", "verify"]
+  );
+}
+
+/** The DTLS fingerprints in an SDP, normalised: "sha-256 AB:CD…", sorted, comma-joined. */
+export function sdpFingerprints(sdp) {
+  const found = [...String(sdp || "").matchAll(/^a=fingerprint:(\S+) (\S+)\s*$/gim)].map(
+    ([, alg, value]) => `${alg.toLowerCase()} ${value.toUpperCase()}`
+  );
+  return [...new Set(found)].sort().join(",");
+}
+
+/** Role ("offer" | "answer") and call id are bound in, so a proof can't be replayed or reflected. */
+const callProofData = (callId, role, sdp) => encoder.encode(`${callId}|${role}|${sdpFingerprints(sdp)}`);
+
+export async function signCallSetup(privateKey, peerPublicKey, callId, role, sdp) {
+  if (!sdpFingerprints(sdp)) throw new Error("The call has no encryption fingerprint.");
+  const key = await callProofKey(privateKey, peerPublicKey);
+  return toBase64(await subtle().sign("HMAC", key, callProofData(callId, role, sdp)));
+}
+
+/** True only when `proof` was made by the holder of the peer's identity key for exactly this SDP. */
+export async function verifyCallSetup(privateKey, peerPublicKey, callId, role, sdp, proof) {
+  if (!proof || !sdpFingerprints(sdp)) return false;
+  try {
+    const key = await callProofKey(privateKey, peerPublicKey);
+    return await subtle().verify("HMAC", key, fromBase64(proof), callProofData(callId, role, sdp));
+  } catch {
+    return false;
+  }
+}

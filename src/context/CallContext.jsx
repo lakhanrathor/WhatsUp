@@ -23,8 +23,11 @@ import { useAuth } from "./AuthContext";
 import { useSocket } from "./SocketContext";
 import { useToast } from "./ToastContext";
 import api from "../lib/api";
+import { signCallSetup, verifyCallSetup } from "../lib/crypto";
 
 const CallContext = createContext(null);
+
+const UNVERIFIED = "The connection couldn't be verified as secure, so the call was stopped.";
 
 /** Give up if the other side never picks up. */
 const RING_TIMEOUT_MS = 45000;
@@ -50,7 +53,7 @@ const CONNECT_TIMEOUT_MS = 25000;
  * would be wasteful and error-prone.
  */
 export function CallProvider({ children }) {
-  const { user } = useAuth();
+  const { user, getKeys } = useAuth();
   const { socket } = useSocket();
   const toast = useToast();
 
@@ -73,6 +76,24 @@ export function CallProvider({ children }) {
   /** Candidates that arrive before the remote description is set. */
   const pendingIceRef = useRef([]);
   const ringTimerRef = useRef(null);
+  /** Our private key and the peer's public key, for signing and checking call setup. */
+  const callKeysRef = useRef(null);
+
+  /** Both identity keys, or a reason the call can't be secured (then there's no call). */
+  const loadCallKeys = useCallback(
+    async (peerUserId) => {
+      const privateKey = getKeys()?.privateKey;
+      if (!privateKey) {
+        throw new Error("Your encryption key isn't unlocked on this device. Sign in again to make calls.");
+      }
+      const { publicKey } = await api.get(`/auth/keys/${peerUserId}`);
+      if (!publicKey) {
+        throw new Error("They haven't set up encryption yet, so the call can't be secured. It works once they sign in again.");
+      }
+      return { privateKey, peerPublicKey: publicKey };
+    },
+    [getKeys]
+  );
   const connectTimerRef = useRef(null);
   /** Which candidate types we managed to gather, so a failure can be explained. */
   const candidateTypesRef = useRef(new Set());
@@ -325,7 +346,16 @@ export function CallProvider({ children }) {
 
       try {
         // Relay settings load alongside the camera/mic prompt, so this adds no wait.
-        const [{ stream, cameraProblem }] = await Promise.all([getCallMedia(wantVideo), loadIceServers()]);
+        const [{ stream, cameraProblem }, , keys] = await Promise.all([
+          getCallMedia(wantVideo),
+          loadIceServers(),
+          loadCallKeys(peerUserId).catch((error) => error),
+        ]);
+        if (keys instanceof Error) {
+          stopStream(stream);
+          throw keys;
+        }
+        callKeysRef.current = keys;
         localRef.current = stream;
         setLocalStream(stream);
         const media = stream.getVideoTracks().length ? "video" : "audio";
@@ -342,6 +372,7 @@ export function CallProvider({ children }) {
         const offer = await peer.createOffer({ offerToReceiveAudio: true, offerToReceiveVideo: media === "video" });
         await peer.setLocalDescription(offer);
         if (media === "video") tuneVideoSender(peer);
+        const proof = await signCallSetup(keys.privateKey, keys.peerPublicKey, callId, "offer", peer.localDescription.sdp);
 
         socket.emit("call:offer", {
           callId,
@@ -349,6 +380,7 @@ export function CallProvider({ children }) {
           chatId: chatId || null,
           media,
           sdp: JSON.stringify(peer.localDescription),
+          proof,
         });
 
         ringTimerRef.current = window.setTimeout(() => {
@@ -361,7 +393,7 @@ export function CallProvider({ children }) {
         toast.error("Couldn't start the call", error.message);
       }
     },
-    [socket, myId, toast, buildPeer, cleanup, finish]
+    [socket, myId, toast, buildPeer, cleanup, finish, loadCallKeys]
   );
 
   /* --------------------------- answering ------------------------------ */
@@ -376,6 +408,12 @@ export function CallProvider({ children }) {
     try {
       // Relay settings load alongside the camera/mic prompt, so this adds no wait.
       const video = current.media === "video";
+      const keys = await loadCallKeys(peerUserId);
+      // Check the caller really made this offer before sending anything back.
+      const offer = JSON.parse(current.offer);
+      if (!(await verifyCallSetup(keys.privateKey, keys.peerPublicKey, current.callId, "offer", offer.sdp, current.proof))) {
+        throw new Error(UNVERIFIED);
+      }
       const [{ stream, cameraProblem }] = await Promise.all([getCallMedia(video), loadIceServers()]);
       localRef.current = stream;
       setLocalStream(stream);
@@ -384,7 +422,7 @@ export function CallProvider({ children }) {
       const peer = buildPeer(current.callId, peerUserId);
       stream.getTracks().forEach((track) => peer.addTrack(track, stream));
 
-      await peer.setRemoteDescription(JSON.parse(current.offer));
+      await peer.setRemoteDescription(offer);
       await drainIce(peer);
 
       const answer = await peer.createAnswer();
@@ -401,6 +439,7 @@ export function CallProvider({ children }) {
         callId: current.callId,
         to: peerUserId,
         sdp: JSON.stringify(peer.localDescription),
+        proof: await signCallSetup(keys.privateKey, keys.peerPublicKey, current.callId, "answer", peer.localDescription.sdp),
       });
 
       armConnectTimeout(current.callId, peerUserId);
@@ -410,7 +449,7 @@ export function CallProvider({ children }) {
       setCall(null);
       toast.error("Couldn't answer", error.message);
     }
-  }, [socket, buildPeer, drainIce, cleanup, toast, armConnectTimeout]);
+  }, [socket, buildPeer, drainIce, cleanup, toast, armConnectTimeout, loadCallKeys]);
 
   const declineCall = useCallback(() => {
     const current = callRef.current;
@@ -545,6 +584,7 @@ export function CallProvider({ children }) {
         chatId: data.chatId || null,
         media: data.media === "video" ? "video" : "audio",
         offer: data.sdp,
+        proof: data.proof || null,
         startedAt: null,
         hasRemote: false,
       });
@@ -582,7 +622,15 @@ export function CallProvider({ children }) {
       }
 
       try {
-        await peer.setRemoteDescription(JSON.parse(data.sdp));
+        const answer = JSON.parse(data.sdp);
+        const keys = callKeysRef.current;
+        // Answered by the person we called, not someone in between?
+        if (!keys || !(await verifyCallSetup(keys.privateKey, keys.peerPublicKey, current.callId, "answer", answer.sdp, data.proof))) {
+          socket.emit("call:hangup", { callId: current.callId, to: id(current.peerUser), reason: "unverified" });
+          finish({ title: "Call ended", text: UNVERIFIED });
+          return;
+        }
+        await peer.setRemoteDescription(answer);
         await drainIce(peer);
         /**
          * Only step forward, never back. ICE can complete while these awaits are

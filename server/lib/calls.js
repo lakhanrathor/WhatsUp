@@ -79,6 +79,8 @@ async function ring(io, socket, onlineUsers, payload = {}) {
     fromAvatar: who.avatar,
     chatId,
     sdp: payload.sdp,
+    // The caller's signed DTLS fingerprints; the callee checks it (see verifyCallSetup).
+    proof: short(payload.proof, 256) ? payload.proof : null,
     media: payload.media === "video" ? "video" : "audio",
   };
 
@@ -212,7 +214,7 @@ function registerCallHandlers(io, socket, onlineUsers) {
       recordCall(io, call, callerGaveUp ? "missed" : "declined");
     } else if (call) {
       // Answered but never connected (no network path) is a failed call, not a 0:00 one.
-      recordCall(io, call, payload.reason === "ice-timeout" ? "failed" : "completed");
+      recordCall(io, call, payload.reason === "ice-timeout" || payload.reason === "unverified" ? "failed" : "completed");
     }
     active.delete(callId);
   });
