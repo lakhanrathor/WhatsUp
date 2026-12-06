@@ -78,6 +78,8 @@ export function CallProvider({ children }) {
   const ringTimerRef = useRef(null);
   /** Our private key and the peer's public key, for signing and checking call setup. */
   const callKeysRef = useRef(null);
+  /** The caller's key, fetched while the phone rings so answering doesn't wait for it. */
+  const incomingKeysRef = useRef(null);
 
   /** Both identity keys, or a reason the call can't be secured (then there's no call). */
   const loadCallKeys = useCallback(
@@ -408,7 +410,10 @@ export function CallProvider({ children }) {
     try {
       // Relay settings load alongside the camera/mic prompt, so this adds no wait.
       const video = current.media === "video";
-      const keys = await loadCallKeys(peerUserId);
+      const early = incomingKeysRef.current;
+      let keys = early?.callId === current.callId ? await early.promise : null;
+      // Not fetched yet, or the early fetch failed (e.g. a network blip): try once more now.
+      if (!keys || keys instanceof Error) keys = await loadCallKeys(peerUserId);
       // Check the caller really made this offer before sending anything back.
       const offer = JSON.parse(current.offer);
       if (!(await verifyCallSetup(keys.privateKey, keys.peerPublicKey, current.callId, "offer", offer.sdp, current.proof))) {
@@ -600,6 +605,7 @@ export function CallProvider({ children }) {
         }
       }
 
+      incomingKeysRef.current = { callId: data.callId, promise: loadCallKeys(data.from).catch((error) => error) };
       socket.emit("call:ringing", { callId: data.callId });
     };
 
@@ -739,7 +745,7 @@ export function CallProvider({ children }) {
       socket.off("call:unavailable", onUnavailable);
       socket.off("call:taken", onTaken);
     };
-  }, [socket, myId, drainIce, finish, armConnectTimeout, failureReason]);
+  }, [socket, myId, drainIce, finish, armConnectTimeout, failureReason, loadCallKeys]);
 
   /* ----------------------------- timer -------------------------------- */
 
