@@ -28,6 +28,7 @@ import {
   threadAudienceIds,
 } from "../lib/chat";
 import { showDesktopNotification } from "../lib/prefs";
+import { showNativeMessage } from "../lib/callActions";
 import {
   encryptionStatusFor,
   canEncryptThread,
@@ -1358,18 +1359,29 @@ export function ChatProvider({ children }) {
       // A call record needs no pop-up: the call itself was the notification.
       if (!isMine && !data.callInfo && (!isActive || document.hidden)) {
         const senderName = data.sender || "New message";
-        toast.push({
+        const text =
+          readable ||
+          (data.attachmentUrl ? attachmentLabel(data) : "") ||
+          (undecryptable ? "Encrypted message" : "");
+        // The Android app puts it in the notification bar; elsewhere (or if that fails) a pop-up.
+        showNativeMessage({
+          type: "message",
+          chatId: String(incomingChatId),
           title: senderName,
-          text:
-            readable ||
-            (data.attachmentUrl ? attachmentLabel(data) : "") ||
-            (undecryptable ? "Encrypted message" : ""),
-          tone: data.restricted ? "lock" : "message",
-          onClick: () => openChat({ _id: incomingChatId }),
+          body: text || "New message",
+          tag: `chat:${incomingChatId}`,
+        }).then((shown) => {
+          if (!shown)
+            toast.push({
+              title: senderName,
+              text,
+              tone: data.restricted ? "lock" : "message",
+              onClick: () => openChat({ _id: incomingChatId }),
+            });
         });
 
         showDesktopNotification({
-          title: `${senderName} · WhatsUp`,
+          title: `${senderName} · WhatsNew`,
           body: readable || (data.attachmentUrl ? attachmentLabel(data) : "") || "New message",
           icon: user?.profilePic || undefined,
         });
@@ -1480,13 +1492,17 @@ export function ChatProvider({ children }) {
 
       const title = `${event.senderName || "Someone"} · ${event.chatName || "Private discussion"}`;
       const text = privateReplyLabel(event.attachmentKind);
-      toast.push({
+      showNativeMessage({
+        type: "thread",
+        chatId: String(event.chatId || ""),
+        threadId: String(threadId),
         title,
-        text,
-        tone: "lock",
-        onClick: () => openThreadById(threadId, event.chatId),
+        body: text,
+        tag: `thread:${threadId}`,
+      }).then((shown) => {
+        if (!shown) toast.push({ title, text, tone: "lock", onClick: () => openThreadById(threadId, event.chatId) });
       });
-      showDesktopNotification({ title: `${title} · WhatsUp`, body: text });
+      showDesktopNotification({ title: `${title} · WhatsNew`, body: text });
     };
 
     /** Thread receipts: update the open thread's ticks. */

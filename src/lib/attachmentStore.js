@@ -23,7 +23,7 @@ export const hasNativeFiles = () => Capacitor.isNativePlatform() && Capacitor.is
 /** The Android app before v1.0.7: its WebView can't save or open a file at all. */
 export class NeedsAppUpdate extends Error {
   constructor() {
-    super("Update WhatsUp to open and save documents. Close the app and open it again to get the update.");
+    super("Update WhatsNew to open and save documents. Close the app and open it again to get the update.");
     this.needsUpdate = true;
   }
 }

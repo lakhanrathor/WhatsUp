@@ -146,7 +146,7 @@ export async function getCallMedia(video) {
   } catch (error) {
     const name = error?.name || "";
     const cameraProblem = (await appTooOldForVideo())
-      ? "Update WhatsUp to use video calls — this call continues as voice. Close and reopen the app to update."
+      ? "Update WhatsNew to use video calls — this call continues as voice. Close and reopen the app to update."
       : name === "NotAllowedError" || name === "SecurityError"
         ? "Camera access was blocked, so this is a voice call. Allow the camera in settings to use video."
         : name === "NotReadableError" || name === "TrackStartError"

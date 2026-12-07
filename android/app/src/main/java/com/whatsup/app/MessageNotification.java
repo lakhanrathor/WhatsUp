@@ -14,8 +14,9 @@ import org.json.JSONObject;
 
 /**
  * A new chat or thread message pushed to a v1.0.6+ install. Shown here (unless the
- * app is open, where the in-app toast covers it) and reported "delivered" to the
- * server straight away, so the sender sees two ticks while this app is closed.
+ * app is open: then the web app posts it through CallActionsPlugin.showMessage,
+ * v1.0.9+, since only it knows which chat is on screen) and reported "delivered"
+ * to the server straight away, so the sender sees two ticks while this app is closed.
  */
 final class MessageNotification {
 
@@ -29,7 +30,9 @@ final class MessageNotification {
         reportDelivered(context, data);
     }
 
-    private static void show(Context context, Map<String, String> data) {
+    /** Returns false when notifications are turned off, so the caller can fall back to its own pop-up. */
+    static boolean show(Context context, Map<String, String> data) {
+        if (!NotificationManagerCompat.from(context).areNotificationsEnabled()) return false;
         ensureChannel(context);
         String chatId = data.get("chatId");
         Intent open = new Intent(context, MainActivity.class)
@@ -60,8 +63,9 @@ final class MessageNotification {
         try {
             // Same tag replaces the chat's previous notification, as before.
             NotificationManagerCompat.from(context).notify(tag, 0, builder.build());
+            return true;
         } catch (SecurityException ignored) {
-            // Notifications turned off: delivery is still reported below.
+            return false; // notifications turned off: delivery is still reported by handle()
         }
     }
 

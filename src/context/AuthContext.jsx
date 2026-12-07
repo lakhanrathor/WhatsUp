@@ -247,7 +247,7 @@ export function AuthProvider({ children }) {
    */
   const resetPassword = useCallback(async (email, password, verificationToken) => {
     if (!isCryptoAvailable()) {
-      throw new Error("Open WhatsUp over HTTPS (or in the app) to reset your password.");
+      throw new Error("Open WhatsNew over HTTPS (or in the app) to reset your password.");
     }
     const payload = {
       email,

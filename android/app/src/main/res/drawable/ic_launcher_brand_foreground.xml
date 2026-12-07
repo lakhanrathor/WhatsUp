@@ -1,27 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The "bubbles" icon from src/components/ui/Icon.jsx, scaled into the
-     adaptive-icon safe zone (24 units -> 40dp, centred on 108dp). -->
+<!-- One-colour WhatsNew mark (speech bubble with a W and a sparkle) for the
+     status-bar notification icon and Android 13 themed icons. The full-colour
+     launcher art is mipmap-*/ic_launcher_foreground.png. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <group
-        android:translateX="34"
-        android:translateY="34"
-        android:scaleX="1.6667"
-        android:scaleY="1.6667">
-        <path
-            android:pathData="M8,13.5H6.8L3.5,16.4a0.4,0.4 0,0 1,-0.7 -0.3V5.5A2.5,2.5 0,0 1,5.3 3h8.4A2.5,2.5 0,0 1,16 5.5"
-            android:strokeColor="#FFFFFF"
-            android:strokeWidth="1.75"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
-        <path
-            android:pathData="M10.3,8h8.4A2.5,2.5 0,0 1,21 10.5v10.6a0.4,0.4 0,0 1,-0.7 0.3L17,18.5h-6.7a2.5,2.5 0,0 1,-2.5 -2.5v-5.5A2.5,2.5 0,0 1,10.3 8Z"
-            android:strokeColor="#FFFFFF"
-            android:strokeWidth="1.75"
-            android:strokeLineCap="round"
-            android:strokeLineJoin="round" />
-    </group>
+    <!-- bubble outline with a tail at the bottom left -->
+    <path
+        android:pathData="M54,32C40.7,32 31,40.6 31,52c0,5.3 2.1,10 5.7,13.6L34,77l11.3,-5.6C48,72.4 50.9,73 54,73c13.3,0 23,-9.2 23,-20.5S67.3,32 54,32Z"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineJoin="round" />
+    <!-- W -->
+    <path
+        android:pathData="M42,45l5,15l7,-13l7,13l5,-15"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="4.5"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+    <!-- sparkle -->
+    <path
+        android:pathData="M76,22c0.8,4.4 2.6,6.2 7,7c-4.4,0.8 -6.2,2.6 -7,7c-0.8,-4.4 -2.6,-6.2 -7,-7c4.4,-0.8 6.2,-2.6 7,-7Z"
+        android:fillColor="#FFFFFF" />
 </vector>

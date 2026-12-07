@@ -20,7 +20,36 @@ const enabled = () => process.env.APP_UPDATE_PROMPT !== "off";
 
 let cached = { at: 0, value: null };
 
-/** { version, url } of the newest release, or null. Cached; never throws. */
+const decode = (text) =>
+  text.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&");
+const plain = (html) => decode(html.replace(/<[^>]+>/g, "")).replace(/\s+/g, " ").trim();
+
+/**
+ * A one-line "what's new" for a release, from the public releases feed (no API
+ * rate limit). Uses the release title's text after a colon ("WhatsNew v1.0.9:
+ * New name and logo"), otherwise the notes' section headings joined up.
+ */
+function summarize(feed, tag) {
+  const entry = feed.split("<entry>").find((part) => part.includes(`/releases/tag/v${tag}"`));
+  if (!entry) return "";
+  const title = plain(entry.match(/<title>([\s\S]*?)<\/title>/)?.[1] || "");
+  const fromTitle = title.includes(":") ? title.slice(title.indexOf(":") + 1).trim() : "";
+  const content = decode(entry.match(/<content[^>]*>([\s\S]*?)<\/content>/)?.[1] || "");
+  const headings = [...content.matchAll(/<h[1-4][^>]*>([\s\S]*?)<\/h[1-4]>/g)].map((m) => plain(m[1])).filter(Boolean);
+  const summary = fromTitle || headings.join(", ");
+  return summary.length > 120 ? `${summary.slice(0, 117).trimEnd()}...` : summary;
+}
+
+async function releaseNotes(tag) {
+  try {
+    const response = await fetch(`${RELEASES_PAGE}.atom`, { signal: AbortSignal.timeout(5000) });
+    return response.ok ? summarize(await response.text(), tag) : "";
+  } catch {
+    return ""; // the update still works without a description
+  }
+}
+
+/** { version, url, notes } of the newest release, or null. Cached; never throws. */
 async function latestRelease() {
   if (!enabled()) return null;
   if (Date.now() - cached.at > CACHE_MS) {
@@ -31,10 +60,11 @@ async function latestRelease() {
       });
       const tag = (response.headers.get("location") || "").match(/\/tag\/v?([\d.]+)$/)?.[1];
       if (!tag) throw new Error(`no release tag (HTTP ${response.status})`);
+      const notes = cached.value?.version === tag && cached.value.notes ? cached.value.notes : await releaseNotes(tag);
       cached = {
         at: Date.now(),
         // Releases attach the APK as WhatsUp-v<version>.apk; keep that name.
-        value: { version: tag, url: `${RELEASES_PAGE}/download/v${tag}/WhatsUp-v${tag}.apk` },
+        value: { version: tag, url: `${RELEASES_PAGE}/download/v${tag}/WhatsUp-v${tag}.apk`, notes },
       };
     } catch (error) {
       console.warn(`App update check failed: ${error.message}`);
@@ -78,7 +108,7 @@ async function announceNewRelease() {
   );
   if (!claimed) return; // another check got there first
 
-  const phones = await pushAppUpdate(release.version);
+  const phones = await pushAppUpdate(release.version, release.notes);
   console.log(`Announced app update ${release.version} to ${phones} phone(s).`);
 }
 
@@ -94,4 +124,4 @@ function startUpdateWatcher() {
   setInterval(run, WATCH_EVERY_MS).unref?.();
 }
 
-module.exports = { latestRelease, startUpdateWatcher, isNewer, announceNewRelease };
+module.exports = { latestRelease, startUpdateWatcher, isNewer, announceNewRelease, summarize };

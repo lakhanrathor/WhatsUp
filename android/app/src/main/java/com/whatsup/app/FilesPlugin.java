@@ -26,7 +26,7 @@ import java.io.OutputStream;
  *
  *   open — a private temporary copy, shown in whichever app the user picks
  *          (only that app is granted read access, and only to this file).
- *   save — a copy in Downloads/WhatsUp, visible in the Files app.
+ *   save — a copy in Downloads/WhatsNew, visible in the Files app.
  */
 @CapacitorPlugin(name = "Files")
 public class FilesPlugin extends Plugin {
@@ -81,14 +81,14 @@ public class FilesPlugin extends Plugin {
                 ContentValues values = new ContentValues();
                 values.put(MediaStore.Downloads.DISPLAY_NAME, name); // Android adds " (1)" on a clash
                 values.put(MediaStore.Downloads.MIME_TYPE, mime);
-                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/WhatsUp");
+                values.put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/WhatsNew");
                 Uri uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
                 if (uri == null) throw new Exception("Couldn't create the file in Downloads.");
                 try (OutputStream out = resolver.openOutputStream(uri)) {
                     if (out == null) throw new Exception("Couldn't write to Downloads.");
                     out.write(bytes);
                 }
-                where = "Downloads/WhatsUp";
+                where = "Downloads/WhatsNew";
             } else {
                 // Android 8–9: the app's own Downloads folder (no storage permission needed).
                 File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);

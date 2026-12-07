@@ -20,7 +20,7 @@ export default function ProfileRow({ onOpenSettings }) {
   const confirmLogout = async () => {
     setMenuOpen(false);
     const ok = await dialog.confirm({
-      title: "Sign out of WhatsUp?",
+      title: "Sign out of WhatsNew?",
       message: "You'll need your email and password to sign back in.",
       confirmLabel: "Sign out",
       tone: "danger",

@@ -1,7 +1,7 @@
 {
   "name": "whatsup",
   "version": "2.0.0",
-  "description": "WhatsUp — selective-visibility messaging (React + Express + Socket.IO)",
+  "description": "WhatsNew — selective-visibility messaging (React + Express + Socket.IO)",
   "main": "server/server.js",
   "scripts": {
     "dev": "concurrently -n server,client -c magenta,cyan \"npm:dev:server\" \"npm:dev:client\"",

@@ -35,8 +35,8 @@ function fromAddress() {
 function parseFrom() {
   const raw = fromAddress();
   const match = raw.match(/^\s*(.*?)\s*<([^>]+)>\s*$/);
-  if (match) return { name: match[1] || "WhatsUp", email: match[2].trim() };
-  return { name: "WhatsUp", email: raw };
+  if (match) return { name: match[1] || "WhatsNew", email: match[2].trim() };
+  return { name: "WhatsNew", email: raw };
 }
 
 /**
@@ -118,14 +118,14 @@ function otpHtml({ code, username, minutes, reset }) {
   const greeting = username ? `Hi ${escapeHtml(username)},` : "Hi,";
   // A reset code needs different words, and a warning in case someone else asked for it.
   const purposeLine = reset
-    ? "Use this code to reset your WhatsUp password."
-    : "Use this code to confirm your email address and finish creating your WhatsUp account.";
+    ? "Use this code to reset your WhatsNew password."
+    : "Use this code to confirm your email address and finish creating your WhatsNew account.";
   const ignoreLine = reset
     ? "If you didn't ask to reset your password, ignore this email — your password stays the same, and nobody can change it without this code."
     : "If you didn't request it, you can ignore this email — nobody can create an account with your address without this code.";
   const footer = reset
-    ? "Sent by WhatsUp because someone asked to reset this account's password."
-    : "Sent by WhatsUp because someone entered this address at sign-up.";
+    ? "Sent by WhatsNew because someone asked to reset this account's password."
+    : "Sent by WhatsNew because someone entered this address at sign-up.";
 
   return `<!doctype html>
 <html>
@@ -133,7 +133,7 @@ function otpHtml({ code, username, minutes, reset }) {
     <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto;background:#ffffff;border-radius:16px;overflow:hidden;border:1px solid #e5e9f2;">
       <tr>
         <td style="padding:22px 28px;background:${BRAND};color:#ffffff;font-size:18px;font-weight:600;">
-          WhatsUp
+          WhatsNew
         </td>
       </tr>
       <tr>
@@ -174,10 +174,10 @@ function escapeHtml(value) {
 /** The same message either transport sends. */
 function buildMessage({ code, username, minutes, reset }) {
   return {
-    subject: reset ? `${code} is your WhatsUp password reset code` : `${code} is your WhatsUp verification code`,
+    subject: reset ? `${code} is your WhatsNew password reset code` : `${code} is your WhatsNew verification code`,
     text:
       `${username ? `Hi ${username},` : "Hi,"}\n\n` +
-      `Your WhatsUp ${reset ? "password reset" : "verification"} code is ${code}.\n` +
+      `Your WhatsNew ${reset ? "password reset" : "verification"} code is ${code}.\n` +
       `It expires in ${minutes} minutes and can only be used once.\n\n` +
       (reset
         ? `If you didn't ask to reset your password, ignore this email: your password stays the same.\n`

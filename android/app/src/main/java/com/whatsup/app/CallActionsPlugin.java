@@ -7,12 +7,15 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
+import java.util.HashMap;
+import java.util.Map;
 
 /**
  * Bridge between the native incoming-call notification and the web app:
  * - "callAction" event / getPending(): the user tapped Answer (or the call) on the notification
  * - stopRinging(): the call was answered, declined or ended inside the app
  * - setAuth() / clearAuth(): the login the Decline button uses when the app is closed
+ * - showMessage(): a message arrived while the app is open; show it in the notification bar
  */
 @CapacitorPlugin(name = "CallActions")
 public class CallActionsPlugin extends Plugin {
@@ -48,6 +51,23 @@ public class CallActionsPlugin extends Plugin {
     @PluginMethod
     public void nativeMessages(PluginCall call) {
         call.resolve();
+    }
+
+    /** v1.0.9+: the open app posts a new message to the notification bar; resolves {shown}. */
+    @PluginMethod
+    public void showMessage(PluginCall call) {
+        Map<String, String> data = new HashMap<>();
+        for (String key : new String[] { "type", "chatId", "threadId", "title", "body", "tag" }) {
+            String value = call.getString(key);
+            if (value != null) data.put(key, value);
+        }
+        if (data.get("chatId") == null) {
+            call.reject("chatId required");
+            return;
+        }
+        JSObject result = new JSObject();
+        result.put("shown", MessageNotification.show(getContext(), data));
+        call.resolve(result);
     }
 
     @PluginMethod

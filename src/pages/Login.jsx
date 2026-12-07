@@ -44,7 +44,7 @@ export default function Login() {
       subtitle="Sign in to pick up your conversations."
       footer={
         <>
-          New to WhatsUp? <Link to="/signup">Create an account</Link>
+          New to WhatsNew? <Link to="/signup">Create an account</Link>
         </>
       }
     >

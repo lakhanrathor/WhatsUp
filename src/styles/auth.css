@@ -47,14 +47,10 @@
 }
 
 .auth__logo {
-  display: grid;
-  place-items: center;
-  width: 42px;
-  height: 42px;
-  border-radius: var(--r-md);
-  background-image: var(--grad-brand);
-  color: #fff;
+  width: 44px;
+  height: 44px;
   box-shadow: 0 10px 28px -8px rgba(79, 70, 229, 0.8);
+  border-radius: 25%;
 }
 
 .auth__brand-name {

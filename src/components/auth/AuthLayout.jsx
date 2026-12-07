@@ -31,10 +31,8 @@ export default function AuthLayout({ title, subtitle, children, footer }) {
     <div className="auth">
       <aside className="auth__hero">
         <div className="auth__brand">
-          <span className="auth__logo">
-            <Icon name="bubbles" size={22} />
-          </span>
-          <span className="auth__brand-name">WhatsUp</span>
+          <img className="auth__logo" src="/logo-128.png" alt="" />
+          <span className="auth__brand-name">WhatsNew</span>
         </div>
 
         <div className="auth__pitch">
@@ -75,10 +73,8 @@ export default function AuthLayout({ title, subtitle, children, footer }) {
 
         <div className="auth__card">
           <div className="auth__mobile-brand">
-            <span className="auth__logo">
-              <Icon name="bubbles" size={20} />
-            </span>
-            <span className="auth__brand-name">WhatsUp</span>
+            <img className="auth__logo" src="/logo-128.png" alt="" />
+            <span className="auth__brand-name">WhatsNew</span>
           </div>
 
           <h1 className="auth__title">{title}</h1>

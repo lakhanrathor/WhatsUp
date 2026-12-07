@@ -107,7 +107,7 @@ router.post("/request-code", async (req, res) => {
     }
 
     /* The same answer whether or not the address has an account, so "forgot
-       password" can't be used to find out who uses WhatsUp. */
+       password" can't be used to find out who uses WhatsNew. */
     const sentReply = {
       sent: true,
       expiresIn: Math.round(CODE_TTL_MS / 1000),

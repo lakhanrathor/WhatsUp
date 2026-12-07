@@ -249,7 +249,7 @@ if (hasBuild) {
       .status(200)
       .type("text/plain")
       .send(
-        "WhatsUp API is running.\n\n" +
+        "WhatsNew API is running.\n\n" +
           "The React client isn't built yet. Run `npm run dev` for development " +
           "(client on http://localhost:5173) or `npm run serve` to build and serve it here."
       );
@@ -578,7 +578,7 @@ setInterval(() => processScheduledMessages(io), SCHEDULE_TICK_MS);
 const PORT = process.env.PORT || 5000;
 
 server.listen(PORT, () => {
-  console.log(`WhatsUp server running on port ${PORT}`);
+  console.log(`WhatsNew server running on port ${PORT}`);
   if (!hasBuild) {
     console.log("No client build found — run `npm run dev` or `npm run serve`.");
   }

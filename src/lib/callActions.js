@@ -44,6 +44,20 @@ export async function supportsNativeMessages() {
   }
 }
 
+/**
+ * v1.0.9+: put a message that arrived while the app is open into the phone's
+ * notification bar. False on the website, older installs or with notifications
+ * off, so the caller shows its in-app pop-up instead.
+ */
+export async function showNativeMessage(message) {
+  if (!hasCallScreen()) return false;
+  try {
+    return Boolean((await CallActions.showMessage(message))?.shown);
+  } catch {
+    return false; // no showMessage before v1.0.9
+  }
+}
+
 /** The call was answered, declined or ended in the app: stop the phone ringing. */
 export function stopNativeRinging(callId) {
   if (hasCallScreen() && callId) quietly(CallActions.stopRinging({ callId: String(callId) }));

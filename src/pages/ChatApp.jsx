@@ -57,8 +57,8 @@ export default function ChatApp() {
       const update = await checkForAppUpdate();
       if (!update) return;
       const ok = await dialog.confirm({
-        title: `Update available: WhatsUp ${update.version}`,
-        message: "A new version of the app is ready. It installs over this one; you stay signed in.",
+        title: `Update available: WhatsNew ${update.version}`,
+        message: `${update.notes ? `What's new: ${update.notes}. ` : ""}It installs over this one; you stay signed in.`,
         confirmLabel: "Update",
         cancelLabel: "Later",
       });

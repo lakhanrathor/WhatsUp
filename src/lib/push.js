@@ -55,7 +55,7 @@ export async function startPush(onTap, onReceive = () => {}) {
   await PushNotifications.createChannel({
     id: "updates",
     name: "App updates",
-    description: "A new version of WhatsUp is available",
+    description: "A new version of WhatsNew is available",
     importance: 3,
     visibility: 1,
   });

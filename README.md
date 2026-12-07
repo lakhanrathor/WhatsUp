@@ -1,4 +1,4 @@
-# WhatsUp
+# WhatsNew
 
 Selective-visibility messaging: group chat where the sender chooses who can see
 each message, branch restricted messages into private threads, schedule messages

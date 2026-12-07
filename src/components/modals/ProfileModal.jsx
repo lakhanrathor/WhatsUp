@@ -64,7 +64,7 @@ export default function ProfileModal({ open, onClose }) {
     setError("");
     try {
       await deleteAccount(deletePassword); // signs out on success
-      toast.success("Account deleted", "To use WhatsUp again, create a new account.");
+      toast.success("Account deleted", "To use WhatsNew again, create a new account.");
     } catch (deleteError) {
       setError(deleteError.message); // e.g. wrong password
       setDeleting(false);
@@ -152,7 +152,7 @@ export default function ProfileModal({ open, onClose }) {
         open={open}
         onClose={onClose}
         title="Profile"
-        desc="How people see you on WhatsUp."
+        desc="How people see you on WhatsNew."
         icon="user"
         width="440px"
         footer={
@@ -220,7 +220,7 @@ export default function ProfileModal({ open, onClose }) {
             className="input"
             value={about}
             maxLength={ABOUT_MAX}
-            placeholder="Hey there! I'm using WhatsUp."
+            placeholder="Hey there! I'm using WhatsNew."
             onChange={(event) => setAbout(event.target.value)}
           />
           <span className="field__hint">
@@ -248,7 +248,7 @@ export default function ProfileModal({ open, onClose }) {
               <span className="field__label">Delete account</span>
               <span className="field__hint">
                 Permanently deletes your account, your one-to-one chats and everything you've sent, and removes
-                you from groups. It can't be undone; to use WhatsUp again you'd create a new account.
+                you from groups. It can't be undone; to use WhatsNew again you'd create a new account.
               </span>
               <PasswordField
                 id="delete-password"

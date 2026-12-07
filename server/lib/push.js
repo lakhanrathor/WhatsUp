@@ -178,7 +178,7 @@ const FCM_BATCH = 500; // sendEachForMulticast's limit
  * (not data-only) so every installed version shows it, old ones included.
  * Returns how many phones it went to.
  */
-async function pushAppUpdate(version) {
+async function pushAppUpdate(version, notes = "") {
   if (!getMessaging()) return 0;
   let tokens = [];
   try {
@@ -190,7 +190,10 @@ async function pushAppUpdate(version) {
   }
   for (let start = 0; start < tokens.length; start += FCM_BATCH) {
     await send(tokens.slice(start, start + FCM_BATCH), {
-      notification: { title: "Update available", body: `WhatsUp ${version} is ready. Tap to update.` },
+      notification: {
+        title: `Update available: WhatsNew ${version}`,
+        body: notes ? `What's new: ${notes}. Tap to update.` : `WhatsNew ${version} is ready. Tap to update.`,
+      },
       data: { type: "update", version },
       ttlSeconds: 3 * 24 * 60 * 60,
       androidNotification: {

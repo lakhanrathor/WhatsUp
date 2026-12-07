@@ -73,7 +73,7 @@ export default function SettingsModal({ open, onClose }) {
 
   const signOut = async () => {
     const ok = await dialog.confirm({
-      title: "Sign out of WhatsUp?",
+      title: "Sign out of WhatsNew?",
       message: "You'll need your email and password to sign back in.",
       confirmLabel: "Sign out",
       tone: "danger",
@@ -202,7 +202,7 @@ export default function SettingsModal({ open, onClose }) {
           <div className="setting-row__body">
             <div className="setting-row__title">About</div>
             <div className="setting-row__hint">
-              WhatsUp 2.0 — selective-visibility messaging, private threads and
+              WhatsNew 2.0 — selective-visibility messaging, private threads and
               scheduled sending.
             </div>
           </div>

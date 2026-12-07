@@ -88,7 +88,7 @@ export default function ForgotPassword() {
         title="Check your email"
         subtitle={
           <>
-            If <strong>{trimmedEmail}</strong> has a WhatsUp account, we've sent it a 6-digit code.
+            If <strong>{trimmedEmail}</strong> has a WhatsNew account, we've sent it a 6-digit code.
           </>
         }
         footer={footer}
