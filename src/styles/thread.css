@@ -374,11 +374,6 @@
   right: 0;
 }
 
-.thread-msg-wrap--out .reactors {
-  left: auto;
-  right: var(--sp-2);
-}
-
 /* Hover-only react button beside the bubble; touch screens hold the message instead. */
 .thread-msg__react {
   position: absolute;

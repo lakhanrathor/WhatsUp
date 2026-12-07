@@ -125,7 +125,7 @@ export default function MessageReactions({ message, people, userId, canReact, sh
               className={`reactions__chip ${group.mine ? "reactions__chip--mine" : ""}`}
               onClick={(event) => {
                 event.stopPropagation();
-                setWhoOpen((open) => !open);
+                setWhoOpen(true);
               }}
               onPointerDown={stop}
               title={group.names.join(", ")}
@@ -136,8 +136,12 @@ export default function MessageReactions({ message, people, userId, canReact, sh
             </button>
           ))}
 
-          {whoOpen && (
-            <div className="reactors" ref={whoRef} role="dialog" aria-label="Reactions" onClick={stop} onPointerDown={stop}>
+          {/* Centred over everything: under the bubble it was cut off near the bottom of the chat. */}
+          {whoOpen &&
+            createPortal(
+          <div className="reaction-picker" onClick={stop} onPointerDown={stop}>
+            <div className="reactors" ref={whoRef} role="dialog" aria-label="Reactions">
+              <div className="reactors__head">Reactions</div>
               {[...reactions]
                 .sort((a, b) => sameId(b.userId, userId) - sameId(a.userId, userId)) // yours first
                 .map((reaction) => {
@@ -162,7 +166,9 @@ export default function MessageReactions({ message, people, userId, canReact, sh
                   );
                 })}
             </div>
-          )}
+          </div>,
+              document.body
+            )}
         </div>
       )}
     </>
