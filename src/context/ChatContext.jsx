@@ -37,8 +37,10 @@ import {
   openChatPreviews,
   openMessage,
   openMessages,
+  openReaction,
   openSocketMessage,
   sealForChat,
+  sealReaction,
   sealForThread,
   threadRecipients,
 } from "../lib/messageCrypto";
@@ -974,6 +976,41 @@ export function ChatProvider({ children }) {
     );
   }, []);
 
+  /* =========================== reactions ================================ */
+
+  /** Replace (or with null, remove) one person's reaction on a loaded message. */
+  const applyReaction = useCallback((messageId, reactorId, emoji) => {
+    setMessages((current) =>
+      current.map((message) => {
+        if (!sameId(message, messageId)) return message;
+        const others = (message.reactions || []).filter((reaction) => !sameId(reaction.userId, reactorId));
+        return { ...message, reactions: emoji ? [...others, { userId: String(reactorId), emoji }] : others };
+      })
+    );
+  }, []);
+
+  /**
+   * React to a message; the same emoji again takes the reaction back. The emoji
+   * is sealed for exactly the people who can see the message.
+   */
+  const reactToMessage = useCallback(
+    async (message, emoji) => {
+      const messageId = id(message);
+      if (!messageId || message.pending || message.failed || !activeChat) return;
+      const previous = (message.reactions || []).find((reaction) => sameId(reaction.userId, userId))?.emoji || null;
+      const next = previous === emoji ? null : emoji;
+      applyReaction(messageId, userId, next); // show it straight away
+      try {
+        const sealed = next ? await sealReaction(next, activeChat, userId, message) : null;
+        await chatApi.react(sealed ? { messageId, ...sealed } : { messageId, remove: true });
+      } catch (error) {
+        applyReaction(messageId, userId, previous);
+        toast.error("Couldn't react", error?.message || "Try again in a moment.");
+      }
+    },
+    [activeChat, userId, applyReaction, toast]
+  );
+
   /* =========================== typing =================================== */
 
   const notifyTyping = useCallback(() => {
@@ -1471,6 +1508,13 @@ export function ChatProvider({ children }) {
       );
     };
 
+    /** Someone reacted (or took a reaction back) on a message in the open chat. */
+    const onReaction = async ({ chatId, messageId, userId: reactorId, reaction }) => {
+      if (String(chatId) !== String(activeChatIdRef.current)) return;
+      const opened = reaction ? await openReaction({ ...reaction, userId: reactorId }, privateKey()) : null;
+      applyReaction(messageId, reactorId, opened?.emoji || null);
+    };
+
     const onThreadMessage = (event) => {
       const { threadId, messageId } = event;
       // Our device has it: the sender's single tick becomes two (the server ignores our own).
@@ -1530,6 +1574,7 @@ export function ChatProvider({ children }) {
     socket.on("user-stop-typing", onStopTyping);
     socket.on("message-delivered", onDelivered);
     socket.on("message-read", onRead);
+    socket.on("message-reaction", onReaction);
     socket.on("thread:message", onThreadMessage);
     socket.on("thread:delivered", onThreadDelivered);
     socket.on("thread:read", onThreadRead);
@@ -1541,6 +1586,7 @@ export function ChatProvider({ children }) {
       socket.off("user-stop-typing", onStopTyping);
       socket.off("message-delivered", onDelivered);
       socket.off("message-read", onRead);
+      socket.off("message-reaction", onReaction);
       socket.off("thread:message", onThreadMessage);
       socket.off("thread:delivered", onThreadDelivered);
       socket.off("thread:read", onThreadRead);
@@ -1654,6 +1700,7 @@ export function ChatProvider({ children }) {
       loadOlderMessages,
       retryMessage,
       discardMessage,
+      reactToMessage,
       openChat,
       closeChat,
       startDraftChat,
@@ -1718,6 +1765,7 @@ export function ChatProvider({ children }) {
       loadOlderMessages,
       retryMessage,
       discardMessage,
+      reactToMessage,
       openChat,
       closeChat,
       startDraftChat,

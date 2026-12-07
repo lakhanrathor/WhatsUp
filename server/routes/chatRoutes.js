@@ -9,6 +9,7 @@ const cloudinary = require("../config/cloudinary");
 const { uploadSingleAttachment } = require("../middleware/attachmentUpload");
 const {
   activeMembersOf,
+  audienceFor,
   broadcastMessage,
   notifyChatChanged,
   emitToUsers,
@@ -411,6 +412,91 @@ router.post("/delivered", async (req, res) => {
       return res.status(403).json({ message: "You're not part of this chat." });
     }
     await markDelivered(req.app.get("io"), { chatId, messageId, userId: req.userId });
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ------------------------------ reactions ------------------------------ */
+
+/* A sealed emoji is ~30 characters of base64; anything far bigger isn't a reaction. */
+const MAX_REACTION_CIPHERTEXT = 256;
+
+/**
+ * Set or clear the signed-in user's reaction on a message.
+ *
+ * Body: { messageId, remove: true } or { messageId, ciphertext, iv,
+ * ephemeralPublicKey, envelopes, cryptoVersion }. The emoji is end-to-end
+ * encrypted; envelopes for anyone who can't see the message are dropped, so a
+ * reaction never reaches further than the message it's on.
+ */
+router.post("/react", async (req, res) => {
+  try {
+    const userId = req.userId;
+    const { messageId, remove } = req.body || {};
+    if (!messageId) return res.status(400).json({ message: "messageId is required." });
+
+    const message = await Message.findById(messageId).select(
+      "chatId senderId encrypted envelopes visibilityType visibleTo hiddenFor createdAt"
+    );
+    if (!message) return res.status(404).json({ message: "Message not found" });
+    const chat = await Chat.findById(message.chatId);
+    if (!chat) return res.status(404).json({ message: "Chat not found" });
+
+    const audience = audienceFor(chat, message);
+    if (!audience.includes(userId) || !isReadableBy(message, userId, removalCutoff(chat, userId))) {
+      return res.status(403).json({ message: "You can't react to this message." });
+    }
+
+    let reaction = null;
+    if (!remove) {
+      const { ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion } = req.body;
+      const problem = validateEncryptedPayload({ ciphertext, iv, ephemeralPublicKey, envelopes });
+      if (problem) return res.status(400).json({ message: problem });
+      if (String(ciphertext).length > MAX_REACTION_CIPHERTEXT) {
+        return res.status(400).json({ message: "That's too long for a reaction." });
+      }
+      const allowed = envelopes.filter((envelope) => audience.includes(String(envelope.userId)));
+      if (!allowed.length) return res.status(400).json({ message: "No one who can see this message got a key." });
+      reaction = {
+        user: userId,
+        ciphertext,
+        iv,
+        ephemeralPublicKey,
+        envelopes: allowed.map((envelope) => ({
+          user: envelope.userId,
+          wrapped: envelope.wrapped,
+          iv: envelope.iv,
+        })),
+        cryptoVersion: Number(cryptoVersion) || 1,
+        at: new Date(),
+      };
+    }
+
+    // One reaction per person: drop the old one, then add the new one.
+    await Message.updateOne({ _id: message._id }, { $pull: { reactions: { user: userId } } });
+    if (reaction) await Message.updateOne({ _id: message._id }, { $push: { reactions: reaction } });
+
+    /* Everyone who can see the message gets the change, each with only their own envelope. */
+    const io = req.app.get("io");
+    audience.forEach((memberId) => {
+      const mine = reaction?.envelopes.find((envelope) => String(envelope.user) === memberId);
+      emitToUsers(io, [memberId], "message-reaction", {
+        chatId: String(message.chatId),
+        messageId: String(message._id),
+        userId,
+        reaction: mine
+          ? {
+              ciphertext: reaction.ciphertext,
+              iv: reaction.iv,
+              ephemeralPublicKey: reaction.ephemeralPublicKey,
+              envelope: { wrapped: mine.wrapped, iv: mine.iv },
+            }
+          : null,
+      });
+    });
+
     return res.json({ ok: true });
   } catch (error) {
     return fail(res, error);

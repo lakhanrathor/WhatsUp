@@ -212,6 +212,8 @@ export const chatApi = {
     return api.get(`/chat/messages/${chatId}?${params.toString()}`, opts);
   },
   sendMessage: (payload) => api.post("/chat/send-message", payload),
+  /** { messageId, ...sealed emoji } to react, { messageId, remove: true } to take it back. */
+  react: (payload) => api.post("/chat/react", payload),
   /**
    * Store an attachment's bytes and get back its URL.
    *

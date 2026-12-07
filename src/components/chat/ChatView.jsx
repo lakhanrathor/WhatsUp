@@ -82,6 +82,8 @@ export default function ChatView({
     typingNames,
     selectedMessageIds,
     toggleMessageSelection,
+    clearMessageSelection,
+    reactToMessage,
     openThread,
     hasMoreMessages,
     loadingOlder,
@@ -93,6 +95,14 @@ export default function ChatView({
     hideChats,
   } = useChat();
   const dialog = useDialog();
+  /* Reacting from a held (selected) message ends the selection, as it does on phones. */
+  const react = useCallback(
+    (message, emoji) => {
+      reactToMessage(message, emoji);
+      clearMessageSelection();
+    },
+    [reactToMessage, clearMessageSelection]
+  );
 
   /** Where the right-click menu is open, or null. */
   const [contextAt, setContextAt] = useState(null);
@@ -227,6 +237,7 @@ export default function ChatView({
         onDiscard={discardMessage}
         onReply={setReplyTarget}
         onForward={forwardOne}
+        onReact={react}
         notice={
           activeChat ? (
             <EncryptionNotice

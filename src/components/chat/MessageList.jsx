@@ -45,6 +45,7 @@ export default function MessageList({
   onDiscard,
   onReply,
   onForward,
+  onReact,
 }) {
   /** parentMessageId -> unread private replies, for the dot on "Continue". */
   const { unreadThreads } = useChat();
@@ -67,6 +68,8 @@ export default function MessageList({
   const [highlighted, setHighlighted] = useState(null);
 
   const selectionMode = selectedMessageIds.length > 0;
+  /* Holding one message selects it; that message also gets the reaction bar. */
+  const reactingId = selectedMessageIds.length === 1 ? String(selectedMessageIds[0]) : null;
 
   const scrollToBottom = useCallback((behavior = "smooth") => {
     const node = scrollRef.current;
@@ -223,6 +226,8 @@ export default function MessageList({
                 onDiscard={onDiscard}
                 onReply={onReply}
                 onForward={onForward}
+                onReact={onReact}
+                reacting={reactingId === id(message)}
                 onJumpToQuoted={jumpToQuoted}
                 highlighted={highlighted === id(message)}
                 threadUnread={unreadThreads?.[id(message)] || 0}

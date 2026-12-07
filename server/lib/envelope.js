@@ -181,6 +181,28 @@ function isHiddenFor(doc, userId) {
 function forRecipient(doc, userId) {
   const plain = typeof doc?.toObject === "function" ? doc.toObject() : { ...doc };
 
+  /* Reactions are sealed too: keep only the ones this reader holds a key for,
+     each with just their own envelope. */
+  if (plain.reactions) {
+    plain.reactions = plain.reactions
+      .map((reaction) => {
+        const mine = (reaction.envelopes || []).find(
+          (envelope) => idOf(envelope.user) === String(userId)
+        );
+        return mine
+          ? {
+              user: idOf(reaction.user),
+              ciphertext: reaction.ciphertext,
+              iv: reaction.iv,
+              ephemeralPublicKey: reaction.ephemeralPublicKey,
+              envelope: { wrapped: mine.wrapped, iv: mine.iv },
+              at: reaction.at,
+            }
+          : null;
+      })
+      .filter(Boolean);
+  }
+
   if (!plain.encrypted) {
     delete plain.envelopes;
     return plain;

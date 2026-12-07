@@ -295,12 +295,68 @@ export async function openMessage(message, privateKey) {
   /* Resolve a quoted message first — one level only, since a quote never
      carries its own quote. A reader with no key for the original gets the
      placeholder rather than anything leaking through the quote. */
+  let opened;
   if (message.replyTo && typeof message.replyTo === "object") {
     const quoted = await openMessageBody(message.replyTo, privateKey);
-    return openMessageBody({ ...message, replyTo: quoted }, privateKey);
+    opened = await openMessageBody({ ...message, replyTo: quoted }, privateKey);
+  } else {
+    opened = await openMessageBody(message, privateKey);
   }
 
-  return openMessageBody(message, privateKey);
+  if (!message.reactions?.length) return opened;
+  return { ...opened, reactions: await openReactions(message.reactions, privateKey) };
+}
+
+/* ==========================  reactions  ================================ */
+
+/** "iv" → emoji. A reaction's IV is unique, so it identifies the sealed copy. */
+const reactionCache = new Map();
+
+/**
+ * Open one sealed reaction to its emoji, or null when it can't be read.
+ * Already-opened ones (`{ userId, emoji }`) pass straight through.
+ */
+export async function openReaction(reaction, privateKey) {
+  if (!reaction) return null;
+  if (reaction.emoji) return reaction;
+  const userId = String(reaction.user || reaction.userId || "");
+  const cached = reactionCache.get(reaction.iv);
+  if (cached) return { userId, emoji: cached };
+  if (!privateKey || !reaction.envelope?.wrapped) return null;
+  try {
+    const emoji = await decryptMessage(reaction, privateKey);
+    if (!emoji || emoji.length > 32) return null; // not something a reaction can be
+    if (reactionCache.size > CACHE_LIMIT) reactionCache.clear();
+    reactionCache.set(reaction.iv, emoji);
+    return { userId, emoji };
+  } catch {
+    return null;
+  }
+}
+
+async function openReactions(reactions, privateKey) {
+  const opened = await Promise.all(reactions.map((reaction) => openReaction(reaction, privateKey)));
+  return opened.filter(Boolean);
+}
+
+/**
+ * Seal an emoji for everyone who can see `message`: the same people its sender
+ * addressed, which for a selectively-visible message means its sender plus its
+ * audience, not the whole group. The server also drops envelopes for anyone
+ * outside the message's audience.
+ */
+export async function sealReaction(emoji, chat, userId, message) {
+  const recipients = audienceRecipients(chat, userId, {
+    type: message.visibilityType || "all",
+    visibleTo: (message.visibleTo || []).map((member) => id(member)),
+  });
+  const senderId = id(message.senderId);
+  if (senderId && !recipients.some((recipient) => recipient.userId === senderId)) {
+    const sender = chatRecipients(chat, userId).find((recipient) => recipient.userId === senderId);
+    if (sender) recipients.push(sender);
+  }
+  if (!recipients.length) throw new Error("No one in this chat holds a key yet.");
+  return wirePayload(await encryptMessage(emoji, recipients));
 }
 
 async function openMessageBody(message, privateKey) {
@@ -343,7 +399,7 @@ async function openMessageBody(message, privateKey) {
 /** Decrypt a list, preserving order. */
 export async function openMessages(messages, privateKey) {
   if (!messages?.length) return messages || [];
-  if (!messages.some((message) => message.encrypted)) return messages;
+  if (!messages.some((message) => message.encrypted || message.reactions?.length)) return messages;
 
   return Promise.all(messages.map((message) => openMessage(message, privateKey)));
 }

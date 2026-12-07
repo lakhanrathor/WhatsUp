@@ -4,8 +4,25 @@ require("mongoose");
 const {
   ENCRYPTED_FIELDS,
   ATTACHMENT_FIELDS,
-  bodyRequired
+  bodyRequired,
+  envelopeSchema
 } = require("../lib/envelope");
+
+/**
+ * One person's emoji reaction, sealed like a message: the server stores who
+ * reacted and when, never which emoji. Envelopes go only to people who can see
+ * the message itself.
+ */
+const reactionSchema =
+new mongoose.Schema({
+user:{ type:mongoose.Schema.Types.ObjectId, ref:"User", required:true },
+ciphertext:{ type:String, required:true },
+iv:{ type:String, required:true },
+ephemeralPublicKey:{ type:String, required:true },
+envelopes:{ type:[envelopeSchema], default:undefined },
+cryptoVersion:{ type:Number, default:1 },
+at:{ type:Date, default:Date.now }
+},{ _id:false });
 
 const messageSchema =
 new mongoose.Schema({
@@ -112,6 +129,12 @@ media:{ type:String, enum:["audio","video"], required:true },
 outcome:{ type:String, enum:["completed","missed","declined","busy","failed","unavailable"], required:true },
 duration:{ type:Number, default:0 } // seconds, for completed calls
 },{ _id:false }),
+default:undefined
+},
+
+/** At most one per person; replaced when they pick another emoji. */
+reactions:{
+type:[reactionSchema],
 default:undefined
 },
 

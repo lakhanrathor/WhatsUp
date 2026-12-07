@@ -1,4 +1,4 @@
-import { memo, useRef } from "react";
+import { memo, useRef, useState } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import MessageAttachment from "./MessageAttachment";
@@ -10,6 +10,28 @@ import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { chatPartner, isRestricted, restrictionLabel } from "../../lib/chat";
 import { callSummary } from "../../lib/callHistory";
 import { useCall } from "../../context/CallContext";
+import { useDismiss } from "../../hooks";
+
+/** The quick reactions offered when you hold a message. */
+const QUICK_REACTIONS = ["👍", "❤️", "😂", "😮", "😢", "🙏"];
+
+/** [{ emoji, count, mine, names }] in first-reacted order, for the chips under a bubble. */
+function groupReactions(reactions, chat, userId) {
+  const nameOf = (memberId) => {
+    if (sameId(memberId, userId)) return "You";
+    const member = (chat?.members || []).find((candidate) => sameId(candidate, memberId));
+    return member?.username || "Someone";
+  };
+  const groups = new Map();
+  (reactions || []).forEach((reaction) => {
+    const group = groups.get(reaction.emoji) || { emoji: reaction.emoji, count: 0, mine: false, names: [] };
+    group.count += 1;
+    group.mine ||= sameId(reaction.userId, userId);
+    group.names.push(nameOf(reaction.userId));
+    groups.set(reaction.emoji, group);
+  });
+  return [...groups.values()];
+}
 
 const LONG_PRESS_MS = 480;
 
@@ -76,6 +98,8 @@ function MessageRow({
   onDiscard: discardById,
   onReply: replyTo,
   onForward: forwardMessage,
+  onReact,
+  reacting = false,
   onJumpToQuoted,
   highlighted,
   threadUnread = 0,
@@ -88,6 +112,19 @@ function MessageRow({
   const isCall = Boolean(message.callInfo);
   const onReply = !isCall && replyTo && (() => replyTo(message));
   const onForward = !isCall && forwardMessage && (() => forwardMessage(message));
+  /* Something people said, that has arrived: calls and unsent messages can't be reacted to. */
+  const canReact =
+    Boolean(onReact) && !isCall && !message.pending && !message.failed && !message.decryptError;
+  /* Opened by the hover button on a computer; holding a message opens it too (`reacting`). */
+  const [barOpen, setBarOpen] = useState(false);
+  const barRef = useDismiss(barOpen, () => setBarOpen(false));
+  const showBar = canReact && (barOpen || reacting);
+  const react = (emoji) => {
+    setBarOpen(false);
+    onReact(message, emoji);
+  };
+  const myReaction = (message.reactions || []).find((reaction) => sameId(reaction.userId, userId))?.emoji;
+  const reactionGroups = groupReactions(message.reactions, chat, userId);
 
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
@@ -303,6 +340,31 @@ function MessageRow({
       )}
 
       <div className="msg-row__stack">
+        {showBar && (
+          <div
+            className="reaction-bar"
+            ref={barRef}
+            role="toolbar"
+            aria-label="React to this message"
+            /* Taps here mustn't reach the row, which would toggle the selection. */
+            onClick={(event) => event.stopPropagation()}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            {QUICK_REACTIONS.map((emoji) => (
+              <button
+                type="button"
+                key={emoji}
+                className={`reaction-bar__btn ${myReaction === emoji ? "reaction-bar__btn--mine" : ""}`}
+                onClick={() => react(emoji)}
+                aria-label={myReaction === emoji ? `Remove ${emoji} reaction` : `React with ${emoji}`}
+                aria-pressed={myReaction === emoji}
+              >
+                {emoji}
+              </button>
+            ))}
+          </div>
+        )}
+
         {/* Rides just outside the bubble's leading edge, so it reads as being
             pulled out from under the message — and stays next to it whether the
             bubble is on the left or the right. */}
@@ -422,6 +484,28 @@ function MessageRow({
           )}
         </div>
 
+        {reactionGroups.length > 0 && (
+          <div className="reactions">
+            {reactionGroups.map((group) => (
+              <button
+                type="button"
+                key={group.emoji}
+                className={`reactions__chip ${group.mine ? "reactions__chip--mine" : ""}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  if (canReact) onReact(message, group.emoji);
+                }}
+                onPointerDown={(event) => event.stopPropagation()}
+                title={`${group.names.join(", ")}${group.mine ? " · tap to remove yours" : ""}`}
+                aria-label={`${group.emoji} ${group.count}: ${group.names.join(", ")}`}
+              >
+                <span className="reactions__emoji">{group.emoji}</span>
+                {group.count > 1 && <span className="reactions__count">{group.count}</span>}
+              </button>
+            ))}
+          </div>
+        )}
+
         {message.failed && (
           <div className="msg-row__failed">
             <span>Not sent.</span>
@@ -452,6 +536,20 @@ function MessageRow({
       <div className="msg-row__tools">
         {!message.pending && !message.failed && !isCall && (
           <>
+            {canReact && (
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  setBarOpen(true); // a click elsewhere (or Escape) closes it
+                }}
+                aria-label="React to this message"
+                title="React"
+              >
+                <Icon name="smile" size={15} />
+              </button>
+            )}
             <button
               type="button"
               className="icon-btn icon-btn--sm"
