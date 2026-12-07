@@ -1933,6 +1933,10 @@
   background: #000;
 }
 
+.vcall__video--whole {
+  object-fit: contain; /* portrait picture on a wide screen (or the reverse): show all of it */
+}
+
 .vcall__video--mirror {
   transform: scaleX(-1); /* your front camera, like a mirror */
 }

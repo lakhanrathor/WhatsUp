@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
@@ -141,8 +141,9 @@ export default function CallOverlay() {
 }
 
 /** Plays a MediaStream in a muted <video>; re-attaches when the stream or its tracks change. */
-function StreamVideo({ stream, className, mirrored, trackKey }) {
+function StreamVideo({ stream, className, mirrored, trackKey, fitWhole }) {
   const ref = useRef(null);
+  const [whole, setWhole] = useState(false);
   useEffect(() => {
     const el = ref.current;
     if (!el || !stream) return;
@@ -151,10 +152,32 @@ function StreamVideo({ stream, className, mirrored, trackKey }) {
       /* starts on the next tap */
     });
   }, [stream, trackKey]);
+
+  /* Filling the screen crops; that's fine when the shapes match (phone to phone),
+     but a portrait phone picture on a wide laptop screen would lose the face. So
+     when one is portrait and the other landscape, show the whole picture instead. */
+  useEffect(() => {
+    const el = ref.current;
+    if (!fitWhole || !el) return undefined;
+    const check = () => {
+      if (!el.videoWidth || !el.clientWidth) return;
+      setWhole(el.videoWidth > el.videoHeight !== el.clientWidth > el.clientHeight);
+    };
+    check();
+    el.addEventListener("loadedmetadata", check);
+    el.addEventListener("resize", check); // the other phone rotated
+    window.addEventListener("resize", check); // this window or phone rotated
+    return () => {
+      el.removeEventListener("loadedmetadata", check);
+      el.removeEventListener("resize", check);
+      window.removeEventListener("resize", check);
+    };
+  }, [fitWhole, stream]);
+
   return (
     <video
       ref={ref}
-      className={`${className} ${mirrored ? "vcall__video--mirror" : ""}`}
+      className={`${className} ${mirrored ? "vcall__video--mirror" : ""} ${whole ? "vcall__video--whole" : ""}`}
       autoPlay
       playsInline
       muted
@@ -203,7 +226,7 @@ function VideoCallScreen({ name, status }) {
       {/* The big picture: them once connected, otherwise you. */}
       {live ? (
         showRemote ? (
-          <StreamVideo stream={remoteStream} className="vcall__main" trackKey={call.hasRemoteVideo} />
+          <StreamVideo stream={remoteStream} className="vcall__main" trackKey={call.hasRemoteVideo} fitWhole />
         ) : (
           <div className="vcall__main vcall__placeholder">
             <Avatar name={name} src={call.peerUser?.profilePic} seed={id(call.peerUser) || name} size={112} />
