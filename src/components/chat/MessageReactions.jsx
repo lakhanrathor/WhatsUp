@@ -1,5 +1,6 @@
 import { useCallback, useState } from "react";
 import { createPortal } from "react-dom";
+import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import EmojiPicker from "./EmojiPicker";
 import { sameId } from "../../lib/format";
@@ -139,13 +140,22 @@ export default function MessageReactions({ message, people, userId, canReact, sh
           {/* Centred over everything: under the bubble it was cut off near the bottom of the chat. */}
           {whoOpen &&
             createPortal(
-          <div className="reaction-picker" onClick={stop} onPointerDown={stop}>
+          <div className="reaction-picker reaction-picker--sheet" onClick={stop} onPointerDown={stop}>
             <div className="reactors" ref={whoRef} role="dialog" aria-label="Reactions">
-              <div className="reactors__head">Reactions</div>
+              <span className="reactors__grip" aria-hidden="true" />
+              <div className="reactors__head">
+                <span>Reactions</span>
+                <span className="reactors__count">{reactions.length}</span>
+                <span className="reactors__summary" aria-hidden="true">
+                  {groups.map((group) => group.emoji).join(" ")}
+                </span>
+              </div>
               {[...reactions]
                 .sort((a, b) => sameId(b.userId, userId) - sameId(a.userId, userId)) // yours first
                 .map((reaction) => {
                   const mine = sameId(reaction.userId, userId);
+                  const person = (people || []).find((candidate) => sameId(candidate, reaction.userId));
+                  const name = reactorName(reaction.userId, people, userId);
                   return (
                     <button
                       type="button"
@@ -157,8 +167,14 @@ export default function MessageReactions({ message, people, userId, canReact, sh
                         onReact(message, reaction.emoji); // the same emoji again takes it back
                       }}
                     >
+                      <Avatar
+                        name={person?.username || name}
+                        src={person?.profilePic}
+                        seed={String(reaction.userId)}
+                        size={36}
+                      />
                       <span className="reactors__name">
-                        {reactorName(reaction.userId, people, userId)}
+                        {name}
                         {mine && canReact && <small>Tap to remove</small>}
                       </span>
                       <span className="reactors__emoji">{reaction.emoji}</span>

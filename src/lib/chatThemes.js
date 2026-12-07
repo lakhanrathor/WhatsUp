@@ -117,6 +117,7 @@ export function themeVars(theme, mode) {
     "--brand-400": theme.brand[400],
     "--brand-500": theme.brand[500],
     "--brand-600": theme.brand[600],
+    "--brand-to": theme.to, // the gradient's far end, for the tail on your bubbles
     "--grad-brand": themeGradient(theme),
     "--grad-brand-soft": themeGradient(theme, true),
     "--ring": `rgba(${base}, ${dark ? 0.55 : 0.45})`,

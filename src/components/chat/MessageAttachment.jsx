@@ -93,7 +93,7 @@ export default function MessageAttachment({ message }) {
 
   return (
     <div className="attach attach--file" ref={ref}>
-      <span className="attach__ext">{fileExtension(name)}</span>
+      <span className="attach__ext" data-ext={fileExtension(name).toLowerCase()}>{fileExtension(name)}</span>
 
       <span className="attach__file-body">
         <span className="attach__file-name">{name}</span>

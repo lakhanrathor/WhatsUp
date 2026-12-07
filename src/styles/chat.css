@@ -2177,13 +2177,14 @@
 .reactions__chip {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
-  height: 24px;
-  padding: 0 7px;
+  gap: 4px;
+  height: 26px;
+  padding: 0 8px;
   border-radius: var(--r-full);
-  background: var(--surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-xs);
+  background: var(--surface-2);
+  /* A ring in the chat's own background colour, so the chip looks cut out of the bubble's edge. */
+  border: 2px solid var(--canvas);
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.35);
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--text-2);
@@ -2195,8 +2196,8 @@
 }
 
 .reactions__chip--mine {
-  border-color: color-mix(in srgb, var(--brand-500) 55%, transparent);
-  background: color-mix(in srgb, var(--brand-500) 12%, var(--surface));
+  background: color-mix(in srgb, var(--brand-500) 24%, var(--surface-2));
+  color: var(--text);
 }
 
 .reactions__emoji {
@@ -2235,41 +2236,82 @@
   color: var(--text);
 }
 
-/* Tapping a reaction chip: who reacted with what. */
+/* Tapping a reaction chip: who reacted with what. A bottom sheet on phones, a card on computers. */
+.reaction-picker--sheet {
+  /* One track the size of the screen, so the card can't widen it. */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  background: rgba(4, 6, 12, 0.5);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  animation: fade-in var(--dur) var(--ease-out);
+}
+
 .reactors {
-  width: min(320px, 100%);
-  max-height: min(360px, 70vh);
+  position: relative;
+  width: min(360px, 100%);
+  max-height: min(420px, 70vh);
   overflow-y: auto;
-  padding: 4px;
-  border-radius: var(--r-md);
-  background: var(--surface);
+  padding: 6px 8px 10px;
+  border-radius: 22px;
+  background:
+    linear-gradient(180deg, color-mix(in srgb, var(--brand-500) 7%, transparent), transparent 90px),
+    var(--surface);
   border: 1px solid var(--border);
-  box-shadow: var(--shadow-md);
-  animation: reaction-bar-in var(--dur) var(--ease-spring);
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.55),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  animation: reactors-in 260ms var(--ease-spring);
+}
+
+.reactors__grip {
+  display: none;
 }
 
 .reactors__head {
-  padding: 8px 10px 6px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 12px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--text);
+}
+
+.reactors__count {
+  min-width: 22px;
+  height: 22px;
+  padding: 0 7px;
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--r-full);
+  background: color-mix(in srgb, var(--brand-500) 18%, transparent);
+  color: var(--brand-400);
   font-size: var(--text-xs);
   font-weight: 700;
-  color: var(--text-3);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+}
+
+.reactors__summary {
+  margin-left: auto;
+  font-size: 18px;
+  letter-spacing: 2px;
 }
 
 .reactors__row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--sp-3);
+  gap: 12px;
   width: 100%;
-  padding: 6px 10px;
-  border-radius: var(--r-sm);
+  padding: 8px 10px;
+  border-radius: 14px;
   text-align: left;
   color: var(--text);
+  transition: background var(--dur-fast) var(--ease);
 }
 
-.reactors__row:not(:disabled):hover {
+.reactors__row:not(:disabled):hover,
+.reactors__row:not(:disabled):active {
   background: var(--surface-hover);
 }
 
@@ -2279,19 +2321,392 @@
 }
 
 .reactors__name {
+  flex: 1;
+  min-width: 0;
   display: flex;
   flex-direction: column;
-  font-size: var(--text-sm);
+  gap: 1px;
+  font-size: var(--text-base);
   font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .reactors__name small {
-  font-weight: 400;
+  font-weight: 500;
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--danger-400, #f87171);
 }
 
 .reactors__emoji {
-  font-size: 20px;
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-full);
+  background: var(--surface-2);
+  font-size: 22px;
   line-height: 1;
+}
+
+@keyframes reactors-in {
+  from {
+    opacity: 0;
+    transform: translateY(16px) scale(0.97);
+  }
+}
+
+@media (max-width: 860px) {
+  .reaction-picker--sheet {
+    align-items: end;
+    padding: 0;
+  }
+
+  .reactors {
+    width: 100%;
+    max-height: 65vh;
+    border-radius: 24px 24px 0 0;
+    border-bottom: 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom));
+    animation-name: reactors-up;
+  }
+
+  .reactors__grip {
+    display: block;
+    width: 40px;
+    height: 4px;
+    margin: 4px auto 2px;
+    border-radius: var(--r-full);
+    background: var(--border-strong, var(--border));
+  }
+}
+
+@keyframes reactors-up {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+
+/* ==========================================================================
+   Bubble polish: depth on received messages, a sheen on your own, rounder
+   corners, and photos that read as photos (time on the picture, soft frame).
+   ========================================================================== */
+.bubble {
+  border-radius: 18px;
+}
+
+.bubble:not(.bubble--sticker):not(.bubble--media) {
+  padding: 8px 13px 7px;
+}
+
+.msg-row--in .bubble {
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.035), rgba(255, 255, 255, 0) 60%),
+    var(--bubble-in);
+  border-bottom-left-radius: 6px;
+  box-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.22),
+    0 6px 16px -8px rgba(0, 0, 0, 0.4),
+    inset 0 1px 0 rgba(255, 255, 255, 0.04);
+}
+
+.msg-row--out .bubble {
+  /* A light sheen across the top, over the chat theme's own colour. */
+  background-image:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0) 55%),
+    var(--bubble-out);
+  border-bottom-right-radius: 6px;
+  box-shadow:
+    0 8px 20px -10px color-mix(in srgb, var(--brand-500) 70%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+:root[data-theme="light"] .msg-row--in .bubble {
+  box-shadow:
+    0 1px 2px rgba(60, 40, 10, 0.08),
+    0 6px 16px -10px rgba(60, 40, 10, 0.2);
+}
+
+.msg-row--mid.msg-row--in .bubble {
+  border-top-left-radius: 6px;
+}
+
+.msg-row--mid.msg-row--out .bubble {
+  border-top-right-radius: 6px;
+}
+
+@media (hover: hover) {
+  .msg-row:hover .bubble:not(.bubble--sticker) {
+    transform: translateY(-1px);
+  }
+
+  .bubble {
+    transition: transform var(--dur-fast) var(--ease), box-shadow var(--dur-fast) var(--ease);
+  }
+}
+
+/* ---- photos and videos ---- */
+.bubble--media {
+  padding: 4px;
+}
+
+.bubble--media .attach--image,
+.bubble--media .attach--video {
+  position: relative;
+  border-radius: 14px;
+}
+
+/* A hairline frame inside the picture, so light photos don't bleed into the bubble. */
+.bubble--media .attach--image::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+
+.bubble--media .attach__image {
+  border-radius: 14px;
+  animation: photo-in 320ms var(--ease-out);
+  transition: transform 400ms var(--ease-out);
+}
+
+@media (hover: hover) {
+  .bubble--media .attach__image-btn:hover .attach__image {
+    transform: scale(1.025);
+  }
+}
+
+@keyframes photo-in {
+  from {
+    opacity: 0;
+    filter: blur(6px);
+  }
+}
+
+/* No caption: the time sits on the picture in a frosted pill. */
+.bubble--media:not(:has(.bubble__text)) {
+  padding-bottom: 4px;
+}
+
+/* (Not when a "Continue" button sits under the picture: the pill would cover it.) */
+.bubble--media:not(:has(.bubble__text, .bubble__thread-btn)):has(.attach--image) .bubble__meta,
+.bubble--media:not(:has(.bubble__text, .bubble__thread-btn)):has(.attach--video) .bubble__meta {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  float: none;
+  margin: 0;
+  padding: 4px 8px;
+  border-radius: var(--r-full);
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  color: #fff;
+  opacity: 1;
+  z-index: 1;
+  pointer-events: none;
+}
+
+.bubble--media:not(:has(.bubble__text, .bubble__thread-btn)):has(.attach--video) .bubble__meta {
+  bottom: auto;
+  top: 12px; /* the video's own controls are along the bottom */
+}
+
+/* ---- Text bubbles, round two: visible shine, edge and glow ---- */
+.msg-row--out .bubble:not(.bubble--sticker) {
+  background-image:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.26) 0%, rgba(255, 255, 255, 0.06) 38%, rgba(255, 255, 255, 0) 60%),
+    var(--bubble-out);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow:
+    0 10px 24px -10px color-mix(in srgb, var(--brand-500) 85%, transparent),
+    0 2px 6px -2px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.3);
+  text-shadow: 0 1px 1px rgba(0, 0, 0, 0.12);
+}
+
+.msg-row--in .bubble:not(.bubble--sticker) {
+  background:
+    linear-gradient(160deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0) 50%),
+    var(--bubble-in);
+  border: 1px solid color-mix(in srgb, var(--bubble-in-border) 80%, rgba(255, 255, 255, 0.08));
+  box-shadow:
+    0 10px 24px -12px rgba(0, 0, 0, 0.6),
+    0 2px 4px -1px rgba(0, 0, 0, 0.25),
+    inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+
+:root[data-theme="light"] .msg-row--in .bubble:not(.bubble--sticker) {
+  background: #ffffff;
+  border-color: #e7e1d7;
+  box-shadow:
+    0 8px 20px -12px rgba(70, 45, 10, 0.28),
+    0 1px 2px rgba(70, 45, 10, 0.08);
+}
+
+/* ---- Photos and videos with nothing else in the bubble: frameless ---- */
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) {
+  padding: 0 !important;
+  background: none !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) .attach--image,
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) .attach--video {
+  border-radius: 20px;
+  box-shadow:
+    0 16px 36px -14px rgba(0, 0, 0, 0.55),
+    0 2px 6px -2px rgba(0, 0, 0, 0.3);
+}
+
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) .attach__image,
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) .attach__video {
+  border-radius: 20px;
+}
+
+/* Your own photo keeps a thin ring in your colour, so it's clear whose side it's on. */
+.msg-row--out .bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn)) .attach--image::after {
+  box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--brand-500) 65%, transparent);
+}
+
+.bubble--media:not(:has(.bubble__text, .bubble__thread-btn)):has(.attach--image) .bubble__meta {
+  right: 10px;
+  bottom: 10px;
+}
+
+/* ---- Documents: a coloured file-type tile and pill buttons ---- */
+.bubble .attach--file {
+  gap: 12px;
+  min-width: 240px;
+  padding: 10px 10px 10px 10px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--surface-3) 70%, transparent);
+  border: 1px solid var(--border);
+}
+
+.msg-row--out .bubble .attach--file {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+}
+
+.bubble .attach__ext,
+.msg-row--out .bubble .attach__ext {
+  position: relative;
+  width: 42px;
+  height: 50px;
+  border-radius: 8px 14px 8px 8px;
+  background: linear-gradient(160deg, #8b93a7, #5b6478);
+  color: #fff;
+  font-size: 10px;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  box-shadow: 0 6px 14px -6px rgba(0, 0, 0, 0.45);
+  overflow: hidden;
+}
+
+/* The folded corner. */
+.bubble .attach__ext::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 14px;
+  height: 14px;
+  background: linear-gradient(225deg, rgba(255, 255, 255, 0) 50%, rgba(255, 255, 255, 0.35) 50%);
+  border-bottom-left-radius: 4px;
+}
+
+.bubble .attach__ext[data-ext="pdf"] { background: linear-gradient(160deg, #f87171, #dc2626); }
+.bubble .attach__ext:is([data-ext="doc"], [data-ext="docx"], [data-ext="rtf"], [data-ext="odt"]) { background: linear-gradient(160deg, #60a5fa, #2563eb); }
+.bubble .attach__ext:is([data-ext="xls"], [data-ext="xlsx"], [data-ext="csv"], [data-ext="ods"]) { background: linear-gradient(160deg, #4ade80, #16a34a); }
+.bubble .attach__ext:is([data-ext="ppt"], [data-ext="pptx"], [data-ext="key"], [data-ext="odp"]) { background: linear-gradient(160deg, #fb923c, #ea580c); }
+.bubble .attach__ext:is([data-ext="zip"], [data-ext="rar"], [data-ext="7z"], [data-ext="tar"], [data-ext="gz"]) { background: linear-gradient(160deg, #a78bfa, #7c3aed); }
+.bubble .attach__ext:is([data-ext="txt"], [data-ext="md"], [data-ext="json"]) { background: linear-gradient(160deg, #94a3b8, #475569); }
+.bubble .attach__ext:is([data-ext="mp3"], [data-ext="wav"], [data-ext="m4a"], [data-ext="ogg"]) { background: linear-gradient(160deg, #f472b6, #db2777); }
+
+.bubble .attach__file-name {
+  font-size: var(--text-sm);
+  font-weight: 650;
+}
+
+.bubble .attach__action {
+  height: 30px;
+  padding: 0 12px;
+  background: color-mix(in srgb, currentColor 14%, transparent);
+  border: 1px solid color-mix(in srgb, currentColor 18%, transparent);
+}
+
+.bubble .attach__action:hover:not(:disabled) {
+  background: color-mix(in srgb, currentColor 24%, transparent);
+}
+
+/* ==========================================================================
+   Bubble shape: the first message of a run gets a curved tail at its top
+   corner, pointing at the sender's side; the rest of the run stays rounded.
+   Not on stickers or frameless photos, which have no bubble to grow from.
+   ========================================================================== */
+.msg-row--in .bubble:not(.bubble--sticker) {
+  border-radius: 6px 20px 20px 20px;
+}
+
+.msg-row--out .bubble:not(.bubble--sticker) {
+  border-radius: 20px 6px 20px 20px;
+}
+
+.msg-row--first.msg-row--in .bubble:not(.bubble--sticker) {
+  border-top-left-radius: 0;
+}
+
+.msg-row--first.msg-row--out .bubble:not(.bubble--sticker) {
+  border-top-right-radius: 0;
+}
+
+/* Room for the tail beside every bubble, so a run's bubbles stay lined up. */
+.msg-row--in .msg-row__stack {
+  margin-left: 10px;
+}
+
+.msg-row--out .msg-row__stack {
+  margin-right: 10px;
+}
+
+.msg-row--first .bubble:not(.bubble--sticker)::before {
+  content: "";
+  position: absolute;
+  top: -1px;
+  width: 12px;
+  height: 18px;
+  pointer-events: none;
+}
+
+/* A curved wedge: a square with a circle bitten out of its lower outside corner. */
+.msg-row--first.msg-row--in .bubble:not(.bubble--sticker)::before {
+  left: -11px;
+  background: color-mix(in srgb, var(--bubble-in), #ffffff 5%);
+  -webkit-mask: radial-gradient(circle at 0 100%, transparent 12px, #000 12.5px);
+  mask: radial-gradient(circle at 0 100%, transparent 12px, #000 12.5px);
+}
+
+:root[data-theme="light"] .msg-row--first.msg-row--in .bubble:not(.bubble--sticker)::before {
+  background: #ffffff;
+  filter: drop-shadow(0 -1px 0 #e7e1d7);
+}
+
+.msg-row--first.msg-row--out .bubble:not(.bubble--sticker)::before {
+  right: -11px;
+  /* The bubble's gradient is mostly its far colour at the top-right corner, under the sheen. */
+  background: color-mix(in srgb, color-mix(in srgb, var(--brand-to, var(--violet-500)) 75%, var(--brand-500)), #ffffff 8%);
+  -webkit-mask: radial-gradient(circle at 100% 100%, transparent 12px, #000 12.5px);
+  mask: radial-gradient(circle at 100% 100%, transparent 12px, #000 12.5px);
+}
+
+/* Frameless photos have no bubble edge for a tail to join. */
+.bubble--media:not(:has(.bubble__text, .bubble__quote, .bubble__forwarded, .bubble__lock-tag, .bubble__thread-btn))::before {
+  display: none;
 }
