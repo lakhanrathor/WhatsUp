@@ -171,6 +171,29 @@ function pushThreadMessage(recipients, { thread, messageId, senderName, chatName
   });
 }
 
+/**
+ * Someone reacted to your message. The emoji is sealed, so the server can't say
+ * which; the app names it when it's open. A thread reaction keeps the 🔒 wording.
+ */
+// No messageId in the data: the app would report that message as delivered.
+function pushReaction(recipientId, { chat, reactorName, thread }) {
+  const group = chat?.type === "group";
+  const title = thread
+    ? `${reactorName} · ${chat?.name || "Private discussion"}`
+    : group
+      ? `${reactorName} · ${chat.name || "Group"}`
+      : reactorName;
+  return pushToUsers([recipientId], {
+    title,
+    body: thread ? "🔒 Reacted to your private reply" : "Reacted to your message",
+    data: thread
+      ? { type: "thread", threadId: thread._id, chatId: thread.parentChat }
+      : { type: "message", chatId: chat._id },
+    channel: "messages",
+    tag: thread ? `thread:${thread._id}` : `chat:${chat._id}`,
+  });
+}
+
 const FCM_BATCH = 500; // sendEachForMulticast's limit
 
 /**
@@ -256,4 +279,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushMessage, pushThreadMessage, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };
+module.exports = { pushMessage, pushThreadMessage, pushReaction, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };

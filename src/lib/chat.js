@@ -190,12 +190,26 @@ export function threadAudienceIds(message, chat) {
 }
 
 /** Newest activity first — matches what users expect from a chat list. */
+/** When a chat last saw activity: its newest message, or a newer reaction. */
+function lastActivity(chat) {
+  return Math.max(
+    new Date(chat.lastMessage?.createdAt || chat.updatedAt || chat.createdAt || 0),
+    new Date(chat.lastReaction?.at || 0)
+  );
+}
+
 export function sortChats(chats) {
-  return [...chats].sort((a, b) => {
-    const aTime = new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0);
-    const bTime = new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0);
-    return bTime - aTime;
-  });
+  return [...chats].sort((a, b) => lastActivity(b) - lastActivity(a));
+}
+
+/** The chat list's "Riya reacted 👍 to …", when a reaction is newer than the last message; else null. */
+export function reactionPreview(chat, userId) {
+  const reaction = chat?.lastReaction;
+  if (!reaction?.emoji) return null;
+  if (chat.lastMessage && new Date(reaction.at) <= new Date(chat.lastMessage.createdAt)) return null;
+  const member = (chat.members || []).find((candidate) => sameId(candidate, reaction.userId));
+  const who = sameId(reaction.userId, userId) ? "You" : member?.username || "Someone";
+  return `${who} reacted ${reaction.emoji} to ${reaction.text ? `"${reaction.text}"` : "a message"}`;
 }
 
 export function unreadCount(chat, userId) {

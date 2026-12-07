@@ -5,11 +5,14 @@ const Chat = require("../models/Chat");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
 const { emitToUsers } = require("../lib/realtime");
-const { pushThreadMessage } = require("../lib/push");
+const { pushThreadMessage, pushReaction } = require("../lib/push");
+const User = require("../models/User");
 const {
   applyAttachment,
   applyEncryptedPayload,
+  buildReaction,
   forRecipient,
+  reactionFor,
   validateAttachment,
   validateEncryptedPayload,
   NOT_ENCRYPTED,
@@ -167,6 +170,116 @@ router.post("/send-message", async (req, res) => {
   }
 });
 
+/* ------------------------------ reactions ------------------------------ */
+
+/**
+ * Set or clear your reaction on a private reply. Same body as /chat/react; the
+ * emoji is sealed for the thread's participants and nobody else.
+ */
+router.post("/react", async (req, res) => {
+  try {
+    const userId = req.userId;
+    const { messageId, remove } = req.body || {};
+    if (!mongoose.isValidObjectId(messageId)) return res.status(400).json({ message: "messageId is required." });
+
+    const message = await ThreadMessage.findById(messageId).select("threadId senderId");
+    if (!message) return res.status(404).json({ message: "Message not found" });
+    const thread = await Thread.findById(message.threadId);
+    if (!thread) return res.status(404).json({ message: "Thread not found" });
+    if (!isParticipant(thread, userId)) return notParticipant(res);
+    const audience = (thread.participants || []).map(String);
+
+    let reaction = null;
+    if (!remove) {
+      const built = buildReaction(req.body, audience, userId);
+      if (built.problem) return res.status(400).json({ message: built.problem });
+      reaction = built.reaction;
+    }
+
+    await ThreadMessage.updateOne({ _id: message._id }, { $pull: { reactions: { user: userId } } });
+    if (reaction) await ThreadMessage.updateOne({ _id: message._id }, { $push: { reactions: reaction } });
+
+    const [reactor, chat] = await Promise.all([
+      User.findById(userId).select("username").lean(),
+      thread.parentChat ? Chat.findById(thread.parentChat).select("name type").lean() : null,
+    ]);
+    const reactorName = reactor?.username || "Someone";
+    const senderId = String(message.senderId);
+
+    const io = req.app.get("io");
+    audience.forEach((memberId) => {
+      emitToUsers(io, [memberId], "thread:reaction", {
+        threadId: String(thread._id),
+        chatId: thread.parentChat ? String(thread.parentChat) : null,
+        chatName: chat?.name || "",
+        messageId: String(message._id),
+        messageSenderId: senderId,
+        userId,
+        reactorName,
+        reaction: reactionFor(reaction, memberId),
+      });
+    });
+
+    if (reaction && senderId !== userId && audience.includes(senderId)) {
+      pushReaction(senderId, { chat, reactorName, thread });
+    }
+
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ---------------------------- delete replies ---------------------------- */
+
+/**
+ * As in chats: scope "me" hides replies from you only; "everyone" removes them
+ * for every participant and only works on your own replies.
+ */
+router.delete("/messages", async (req, res) => {
+  try {
+    const userId = req.userId;
+    const { messageIds, scope = "me" } = req.body || {};
+    if (!Array.isArray(messageIds) || !messageIds.length || !messageIds.every(mongoose.isValidObjectId)) {
+      return res.status(400).json({ message: "messageIds are required." });
+    }
+    if (!["me", "everyone"].includes(scope)) {
+      return res.status(400).json({ message: "scope must be 'me' or 'everyone'." });
+    }
+
+    const targets = await ThreadMessage.find({ _id: { $in: messageIds } }).select("threadId senderId");
+    if (!targets.length) return res.json({ success: true, scope, removed: 0 });
+
+    // Every reply must be in a thread you belong to.
+    const threadIds = [...new Set(targets.map((message) => String(message.threadId)))];
+    const threads = await Thread.find({ _id: { $in: threadIds } }).select("participants");
+    if (threads.length !== threadIds.length || !threads.every((thread) => isParticipant(thread, userId))) {
+      return notParticipant(res);
+    }
+
+    if (scope === "everyone") {
+      if (targets.some((message) => String(message.senderId) !== userId)) {
+        return res.status(403).json({ message: "You can only delete your own messages for everyone." });
+      }
+      await ThreadMessage.deleteMany({ _id: { $in: targets.map((message) => message._id) } });
+      const io = req.app.get("io");
+      threads.forEach((thread) => {
+        const ids = targets.filter((message) => String(message.threadId) === String(thread._id)).map((message) => String(message._id));
+        emitToUsers(io, thread.participants || [], "thread:deleted", { threadId: String(thread._id), messageIds: ids });
+      });
+    } else {
+      await ThreadMessage.updateMany(
+        { _id: { $in: targets.map((message) => message._id) } },
+        { $addToSet: { hiddenFor: userId } }
+      );
+    }
+
+    return res.json({ success: true, scope, removed: targets.length });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 /* ------------------- find the thread of a message ---------------------- */
 
 router.get("/message/:messageId", async (req, res) => {
@@ -197,7 +310,7 @@ router.get("/unread/:chatId", async (req, res) => {
     if (!threads.length) return res.json([]);
 
     const counts = await ThreadMessage.aggregate([
-      { $match: { threadId: { $in: threads.map((t) => t._id) }, senderId: { $ne: me }, readBy: { $ne: me } } },
+      { $match: { threadId: { $in: threads.map((t) => t._id) }, senderId: { $ne: me }, readBy: { $ne: me }, hiddenFor: { $ne: me } } },
       { $group: { _id: "$threadId", unread: { $sum: 1 } } },
     ]);
     const parentOf = new Map(threads.map((t) => [String(t._id), String(t.parentMessage)]));
@@ -246,7 +359,7 @@ router.get("/messages/:threadId", async (req, res) => {
     if (!thread) return res.status(404).json({ message: "Thread not found" });
     if (!isParticipant(thread, userId)) return notParticipant(res);
 
-    const messages = await ThreadMessage.find({ threadId: req.params.threadId })
+    const messages = await ThreadMessage.find({ threadId: req.params.threadId, hiddenFor: { $ne: userId } })
       .populate("senderId", "username profilePic")
       .sort({ createdAt: 1 });
 

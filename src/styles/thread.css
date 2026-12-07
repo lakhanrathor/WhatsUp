@@ -346,3 +346,64 @@
   filter: blur(6px) saturate(0.4);
   user-select: none;
 }
+
+/* A reply plus its reactions; the reaction bar and list are placed against this. */
+.thread-msg-wrap {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  max-width: 88%;
+}
+
+.thread-msg-wrap .thread-msg {
+  max-width: 100%;
+}
+
+.thread-msg-wrap--in {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+
+.thread-msg-wrap--out {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+
+.thread-msg-wrap--out .reaction-bar {
+  left: auto;
+  right: 0;
+}
+
+.thread-msg-wrap--out .reactors {
+  left: auto;
+  right: var(--sp-2);
+}
+
+/* Hover-only react button beside the bubble; touch screens hold the message instead. */
+.thread-msg__react {
+  position: absolute;
+  top: 4px;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+
+.thread-msg-wrap--in .thread-msg__react {
+  left: 100%;
+  margin-left: 2px;
+}
+
+.thread-msg-wrap--out .thread-msg__react {
+  right: 100%;
+  margin-right: 2px;
+}
+
+.thread-msg-wrap:hover .thread-msg__react,
+.thread-msg__react:focus-visible {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .thread-msg__react {
+    display: none;
+  }
+}

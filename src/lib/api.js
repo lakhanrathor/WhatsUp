@@ -258,6 +258,10 @@ export const threadApi = {
   /** `body` is either { text } or a sealed payload. */
   send: (threadId, senderId, body) =>
     api.post("/thread/send-message", { threadId, senderId, ...body }),
+  /** Same payload as chatApi.react, for a private reply. */
+  react: (payload) => api.post("/thread/react", payload),
+  /** scope: "me" hides them for you only, "everyone" removes your own replies for all. */
+  deleteMessages: (messageIds, scope = "me") => api.del("/thread/messages", { messageIds, scope }),
   /** [{ parentMessageId, threadId, unread }] for one chat's private replies you haven't read. */
   unread: (chatId) => api.get(`/thread/unread/${chatId}`),
 };

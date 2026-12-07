@@ -23,8 +23,11 @@ const {
   isHiddenFor,
   validateAttachment,
   validateEncryptedPayload,
+  buildReaction,
+  reactionFor,
   NOT_ENCRYPTED,
 } = require("../lib/envelope");
+const { pushReaction } = require("../lib/push");
 
 const { fail } = require("../lib/respond");
 const requireAuth = require("../middleware/auth");
@@ -420,9 +423,6 @@ router.post("/delivered", async (req, res) => {
 
 /* ------------------------------ reactions ------------------------------ */
 
-/* A sealed emoji is ~30 characters of base64; anything far bigger isn't a reaction. */
-const MAX_REACTION_CIPHERTEXT = 256;
-
 /**
  * Set or clear the signed-in user's reaction on a message.
  *
@@ -451,51 +451,49 @@ router.post("/react", async (req, res) => {
 
     let reaction = null;
     if (!remove) {
-      const { ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion } = req.body;
-      const problem = validateEncryptedPayload({ ciphertext, iv, ephemeralPublicKey, envelopes });
-      if (problem) return res.status(400).json({ message: problem });
-      if (String(ciphertext).length > MAX_REACTION_CIPHERTEXT) {
-        return res.status(400).json({ message: "That's too long for a reaction." });
-      }
-      const allowed = envelopes.filter((envelope) => audience.includes(String(envelope.userId)));
-      if (!allowed.length) return res.status(400).json({ message: "No one who can see this message got a key." });
-      reaction = {
-        user: userId,
-        ciphertext,
-        iv,
-        ephemeralPublicKey,
-        envelopes: allowed.map((envelope) => ({
-          user: envelope.userId,
-          wrapped: envelope.wrapped,
-          iv: envelope.iv,
-        })),
-        cryptoVersion: Number(cryptoVersion) || 1,
-        at: new Date(),
-      };
+      const built = buildReaction(req.body, audience, userId);
+      if (built.problem) return res.status(400).json({ message: built.problem });
+      reaction = built.reaction;
     }
 
     // One reaction per person: drop the old one, then add the new one.
     await Message.updateOne({ _id: message._id }, { $pull: { reactions: { user: userId } } });
     if (reaction) await Message.updateOne({ _id: message._id }, { $push: { reactions: reaction } });
 
+    /* The chat list's "Riya reacted 👍 to …": set on a new reaction, cleared when that one is taken back. */
+    if (reaction) {
+      await Chat.updateOne(
+        { _id: chat._id },
+        { $set: { lastReaction: { message: message._id, user: userId, at: reaction.at } } }
+      );
+    } else {
+      await Chat.updateOne(
+        { _id: chat._id, "lastReaction.message": message._id, "lastReaction.user": userId },
+        { $unset: { lastReaction: 1 } }
+      );
+    }
+
+    const reactor = await User.findById(userId).select("username").lean();
+    const reactorName = reactor?.username || "Someone";
+    const senderId = idOf(message.senderId);
+
     /* Everyone who can see the message gets the change, each with only their own envelope. */
     const io = req.app.get("io");
     audience.forEach((memberId) => {
-      const mine = reaction?.envelopes.find((envelope) => String(envelope.user) === memberId);
       emitToUsers(io, [memberId], "message-reaction", {
         chatId: String(message.chatId),
         messageId: String(message._id),
+        messageSenderId: senderId,
         userId,
-        reaction: mine
-          ? {
-              ciphertext: reaction.ciphertext,
-              iv: reaction.iv,
-              ephemeralPublicKey: reaction.ephemeralPublicKey,
-              envelope: { wrapped: mine.wrapped, iv: mine.iv },
-            }
-          : null,
+        reactorName,
+        reaction: reactionFor(reaction, memberId),
       });
     });
+
+    // Wake the message's author, unless they reacted to their own message.
+    if (reaction && senderId !== userId && audience.includes(senderId)) {
+      pushReaction(senderId, { chat, reactorName });
+    }
 
     return res.json({ ok: true });
   } catch (error) {
@@ -613,15 +611,31 @@ router.get("/user/:userId", async (req, res) => {
       }
 
       chat.lastMessage = preview ? forRecipient(preview, userId) : null;
+
+      /* "Riya reacted 👍 to …" — only when it's newer than the preview and on a message this user can see. */
+      const lastReaction = chatDoc.lastReaction;
+      delete chat.lastReaction;
+      if (lastReaction?.message && lastReaction.at && (!preview || lastReaction.at > preview.createdAt)) {
+        // eslint-disable-next-line no-await-in-loop
+        const reacted = await Message.findById(lastReaction.message);
+        if (
+          reacted &&
+          audienceFor(chatDoc, reacted).includes(String(userId)) &&
+          isReadableBy(reacted, userId, cutoff)
+        ) {
+          chat.lastReaction = { userId: idOf(lastReaction.user), at: lastReaction.at, message: forRecipient(reacted, userId) };
+        }
+      }
       result.push(chat);
     }
 
     /* Newest activity first. */
-    result.sort((a, b) => {
-      const aTime = new Date(a.lastMessage?.createdAt || a.updatedAt || a.createdAt || 0);
-      const bTime = new Date(b.lastMessage?.createdAt || b.updatedAt || b.createdAt || 0);
-      return bTime - aTime;
-    });
+    const activity = (chat) =>
+      Math.max(
+        new Date(chat.lastMessage?.createdAt || chat.updatedAt || chat.createdAt || 0),
+        new Date(chat.lastReaction?.at || 0)
+      );
+    result.sort((a, b) => activity(b) - activity(a));
 
     return res.json(result);
   } catch (error) {

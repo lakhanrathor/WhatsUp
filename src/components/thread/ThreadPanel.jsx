@@ -1,18 +1,21 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ThreadParticipantsModal from "./ThreadParticipantsModal";
 import Icon from "../ui/Icon";
 import { Ticks } from "../chat/MessageRow";
 import MessageAttachment from "../chat/MessageAttachment";
+import MessageReactions from "../chat/MessageReactions";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import usePrivacyShield from "../../hooks/usePrivacyShield";
 import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { ACCEPT_ANY, attachmentKind, attachmentLabel, checkFile, fileExtension, formatBytes } from "../../lib/attachments";
 import { useToast } from "../../context/ToastContext";
+import { useDialog } from "../../context/DialogContext";
 
 export default function ThreadPanel() {
   const { user } = useAuth();
-  const { thread, threadLoading, closeThread, sendThreadMessage } = useChat();
+  const { thread, threadLoading, closeThread, sendThreadMessage, reactToThreadMessage, deleteThreadMessages } = useChat();
+  const dialog = useDialog();
   const [text, setText] = useState("");
   const [participantsOpen, setParticipantsOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -80,6 +83,33 @@ export default function ThreadPanel() {
     : (parent?.visibilityType === "only" ? (parent?.visibleTo?.length || 0) + 1 : 0);
 
   const canSend = Boolean(text.trim() || staged) && !busy;
+
+  /** Same choices as in a chat: your own reply can go for everyone, anyone's for just you. */
+  const confirmDelete = async (message) => {
+    const messageId = id(message);
+    if (!sameId(message.senderId, user.id)) {
+      const ok = await dialog.confirm({
+        title: "Delete this message for you?",
+        message: "Messages you didn't send can only be removed from your own view — the others will still see it.",
+        confirmLabel: "Delete for me",
+        tone: "danger",
+        icon: "trash",
+      });
+      if (ok) deleteThreadMessages([messageId], "me");
+      return;
+    }
+    const choice = await dialog.choose({
+      title: "Delete this message?",
+      message: "Delete for everyone removes it from this private discussion for all participants. Delete for me only hides it from your view.",
+      icon: "trash",
+      tone: "danger",
+      actions: [
+        { id: "everyone", label: "Delete for everyone", tone: "danger" },
+        { id: "me", label: "Delete for me", tone: "secondary" },
+      ],
+    });
+    if (choice) deleteThreadMessages([messageId], choice);
+  };
 
   const submit = async () => {
     if (!canSend) return;
@@ -210,10 +240,16 @@ export default function ThreadPanel() {
         {messages.map((message) => {
           const mine = sameId(message.senderId, user.id);
           return (
-            <div
-              className={`thread-msg ${mine ? "thread-msg--out" : "thread-msg--in"}`}
+            <ThreadBubble
               key={id(message)}
+              message={message}
+              mine={mine}
+              participants={thread.participants}
+              userId={user.id}
+              onReact={reactToThreadMessage}
+              onDelete={confirmDelete}
             >
+            <div className={`thread-msg ${mine ? "thread-msg--out" : "thread-msg--in"}`}>
               {!mine && (
                 <span
                   className="thread-msg__sender"
@@ -238,6 +274,7 @@ export default function ThreadPanel() {
                 {mine && message.status && <Ticks status={message.status} />}
               </span>
             </div>
+            </ThreadBubble>
           );
         })}
       </div>
@@ -318,5 +355,62 @@ export default function ThreadPanel() {
         participants={participants}
       />
     </aside>
+  );
+}
+
+const LONG_PRESS_MS = 480;
+
+/** One private reply with its reactions: hold it (touch), right-click it, or use the hover button. */
+function ThreadBubble({ message, mine, participants, userId, onReact, onDelete, children }) {
+  const [barOpen, setBarOpen] = useState(false);
+  const closeBar = useCallback(() => setBarOpen(false), []);
+  const timerRef = useRef(null);
+  const canReact = Boolean(id(message)) && !message.decryptError;
+  // Even a reply that can't be decrypted here can be deleted.
+  const canAct = Boolean(id(message));
+  const release = () => window.clearTimeout(timerRef.current);
+
+  return (
+    <div
+      className={`thread-msg-wrap ${mine ? "thread-msg-wrap--out" : "thread-msg-wrap--in"}`}
+      onPointerDown={(event) => {
+        if (!canAct || event.pointerType === "mouse") return;
+        timerRef.current = window.setTimeout(() => {
+          setBarOpen(true);
+          if (navigator.vibrate) navigator.vibrate(12);
+        }, LONG_PRESS_MS);
+      }}
+      onPointerUp={release}
+      onPointerLeave={release}
+      onPointerCancel={release}
+      onContextMenu={(event) => {
+        if (!canAct) return;
+        event.preventDefault();
+        setBarOpen(true);
+      }}
+    >
+      {children}
+      {canAct && (
+        <button
+          type="button"
+          className="icon-btn icon-btn--sm thread-msg__react"
+          onClick={() => setBarOpen(true)}
+          aria-label="React to or delete this reply"
+          title="React"
+        >
+          <Icon name="smile" size={14} />
+        </button>
+      )}
+      <MessageReactions
+        message={message}
+        people={participants}
+        userId={userId}
+        canReact={canReact}
+        showBar={barOpen}
+        onCloseBar={closeBar}
+        onReact={onReact}
+        onDelete={onDelete}
+      />
+    </div>
   );
 }

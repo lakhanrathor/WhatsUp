@@ -82,6 +82,13 @@ const chatSchema = new mongoose.Schema({
     default:null
   },
 
+  /** The newest reaction, for "Riya reacted 👍 to …" in the chat list. The emoji stays sealed on the message. */
+  lastReaction:{
+    message:{ type:mongoose.Schema.Types.ObjectId, ref:"Message" },
+    user:{ type:mongoose.Schema.Types.ObjectId, ref:"User" },
+    at:Date
+  },
+
   unreadCounts:{
     type:Map,
     of:Number,

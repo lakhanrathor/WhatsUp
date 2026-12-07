@@ -12,6 +12,7 @@ import {
   chatDisplayName,
   chatPartner,
   isRestricted,
+  reactionPreview,
   unreadCount,
 } from "../../lib/chat";
 
@@ -97,6 +98,12 @@ export default function ChatListItem({
     previewIsPlaceholder = true;
   }
 
+  const reacted = reactionPreview(chat, userId);
+  if (reacted) {
+    preview = reacted;
+    previewIsPlaceholder = false;
+  }
+
   return (
     <button
       type="button"
@@ -133,18 +140,20 @@ export default function ChatListItem({
       <span className="chat-item__body">
         <span className="chat-item__top">
           <span className="chat-item__name">{name}</span>
-          {last?.createdAt && (
-            <span className="chat-item__time">{listTimestamp(last.createdAt)}</span>
+          {(reacted ? chat.lastReaction.at : last?.createdAt) && (
+            <span className="chat-item__time">
+              {listTimestamp(reacted ? chat.lastReaction.at : last.createdAt)}
+            </span>
           )}
         </span>
 
         <span className="chat-item__bottom">
           <span
             className={`chat-item__preview ${
-              isRestricted(last) ? "chat-item__preview--restricted" : ""
+              !reacted && isRestricted(last) ? "chat-item__preview--restricted" : ""
             }`}
           >
-            {isRestricted(last) && (
+            {!reacted && isRestricted(last) && (
               <Icon
                 name="lock"
                 size={12}
@@ -156,7 +165,7 @@ export default function ChatListItem({
                 }}
               />
             )}
-            {lastIsMine && last.status && !last.callInfo && <Ticks status={last.status} />}
+            {!reacted && lastIsMine && last.status && !last.callInfo && <Ticks status={last.status} />}
             {previewIsPlaceholder ? <em>{preview}</em> : preview}
           </span>
 

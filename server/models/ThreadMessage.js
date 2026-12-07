@@ -4,7 +4,8 @@ require("mongoose");
 const {
   ENCRYPTED_FIELDS,
   ATTACHMENT_FIELDS,
-  bodyRequired
+  bodyRequired,
+  reactionSchema
 } = require("../lib/envelope");
 
 const threadMessageSchema =
@@ -44,6 +45,15 @@ default:"sent"
 },
 deliveredTo:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 readBy:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+
+/** Participants who deleted it for themselves ("Delete for me"). */
+hiddenFor:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+
+/** Emoji reactions, sealed for the thread's participants (see reactionSchema). */
+reactions:{
+type:[reactionSchema],
+default:undefined
+},
 
 createdAt:{
 type:Date,

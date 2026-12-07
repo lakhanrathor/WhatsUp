@@ -218,7 +218,70 @@ function forRecipient(doc, userId) {
   return plain;
 }
 
+/* ------------------------------ reactions ------------------------------ */
+
+/**
+ * One person's emoji reaction, sealed like a message: the server stores who
+ * reacted and when, never which emoji. Envelopes go only to people who can see
+ * the message itself. Shared by chat messages and private-thread messages.
+ */
+const reactionSchema = new mongoose.Schema(
+  {
+    user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    ciphertext: { type: String, required: true },
+    iv: { type: String, required: true },
+    ephemeralPublicKey: { type: String, required: true },
+    envelopes: { type: [envelopeSchema], default: undefined },
+    cryptoVersion: { type: Number, default: 1 },
+    at: { type: Date, default: Date.now },
+  },
+  { _id: false }
+);
+
+/* A sealed emoji is ~30 characters of base64; anything far bigger isn't a reaction. */
+const MAX_REACTION_CIPHERTEXT = 256;
+
+/**
+ * Turn a request body into a stored reaction, keeping only envelopes for
+ * `audience` (string ids). Returns { reaction } or { problem }.
+ */
+function buildReaction(body, audience, userId) {
+  const { ciphertext, iv, ephemeralPublicKey, envelopes, cryptoVersion } = body || {};
+  const problem = validateEncryptedPayload({ ciphertext, iv, ephemeralPublicKey, envelopes });
+  if (problem) return { problem };
+  if (String(ciphertext).length > MAX_REACTION_CIPHERTEXT) return { problem: "That's too long for a reaction." };
+  const allowed = envelopes.filter((envelope) => audience.includes(String(envelope.userId)));
+  if (!allowed.length) return { problem: "No one who can see this message got a key." };
+  return {
+    reaction: {
+      user: userId,
+      ciphertext,
+      iv,
+      ephemeralPublicKey,
+      envelopes: allowed.map((envelope) => ({ user: envelope.userId, wrapped: envelope.wrapped, iv: envelope.iv })),
+      cryptoVersion: Number(cryptoVersion) || 1,
+      at: new Date(),
+    },
+  };
+}
+
+/** A stored reaction as one member receives it live: just their envelope, or null. */
+function reactionFor(reaction, memberId) {
+  const mine = reaction?.envelopes.find((envelope) => idOf(envelope.user) === String(memberId));
+  return mine
+    ? {
+        ciphertext: reaction.ciphertext,
+        iv: reaction.iv,
+        ephemeralPublicKey: reaction.ephemeralPublicKey,
+        envelope: { wrapped: mine.wrapped, iv: mine.iv },
+      }
+    : null;
+}
+
 module.exports = {
+  reactionSchema,
+  buildReaction,
+  reactionFor,
   NOT_ENCRYPTED,
   envelopeSchema,
   ENCRYPTED_FIELDS,

@@ -2203,3 +2203,95 @@
   font-size: 15px;
   line-height: 1;
 }
+
+/* "+" in the reaction bar. */
+.reaction-bar__btn--more {
+  color: var(--text-2);
+  background: var(--surface-2);
+}
+
+/* The full emoji picker for reacting: centred over everything (portalled to <body>). */
+.reaction-picker {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: var(--sp-4);
+  background: rgba(0, 0, 0, 0.25);
+}
+
+.reaction-picker .emoji {
+  position: relative;
+  inset: auto;
+  width: min(400px, 100%);
+  height: min(420px, 80vh);
+  transform-origin: center;
+}
+
+.emoji__title {
+  flex: 1;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* Tapping a reaction chip: who reacted with what. */
+.reactors {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: var(--sp-2);
+  z-index: 6;
+  min-width: 200px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border-radius: var(--r-md);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-md);
+  animation: reaction-bar-in var(--dur) var(--ease-spring);
+}
+
+.msg-row--out .reactors {
+  left: auto;
+  right: var(--sp-2);
+}
+
+.reactors__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  text-align: left;
+  color: var(--text);
+}
+
+.reactors__row:not(:disabled):hover {
+  background: var(--surface-hover);
+}
+
+.reactors__row:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+.reactors__name {
+  display: flex;
+  flex-direction: column;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.reactors__name small {
+  font-weight: 400;
+  font-size: var(--text-xs);
+  color: var(--text-3);
+}
+
+.reactors__emoji {
+  font-size: 20px;
+  line-height: 1;
+}

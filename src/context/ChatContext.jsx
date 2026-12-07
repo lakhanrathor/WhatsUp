@@ -41,6 +41,7 @@ import {
   openSocketMessage,
   sealForChat,
   sealReaction,
+  sealThreadReaction,
   sealForThread,
   threadRecipients,
 } from "../lib/messageCrypto";
@@ -119,6 +120,9 @@ export function ChatProvider({ children }) {
   const typingTimersRef = useRef(new Map());
   const typingEmitRef = useRef(0);
   const threadIdRef = useRef(null);
+  /** Mirror of `messages`, so a reaction event can quote the message it's on. */
+  const messagesRef = useRef([]);
+  messagesRef.current = messages;
 
   useEffect(() => {
     activeChatIdRef.current = activeChatId;
@@ -1011,6 +1015,68 @@ export function ChatProvider({ children }) {
     [activeChat, userId, applyReaction, toast]
   );
 
+  /** Same as applyReaction, for a message in the open private thread. */
+  const applyThreadReaction = useCallback((threadId, messageId, reactorId, emoji) => {
+    setThread((current) =>
+      current && String(current.id) === String(threadId)
+        ? {
+            ...current,
+            messages: (current.messages || []).map((message) => {
+              if (!sameId(message, messageId)) return message;
+              const others = (message.reactions || []).filter((reaction) => !sameId(reaction.userId, reactorId));
+              return { ...message, reactions: emoji ? [...others, { userId: String(reactorId), emoji }] : others };
+            }),
+          }
+        : current
+    );
+  }, []);
+
+  /** React to a private reply; sealed for the thread's participants only. */
+  const reactToThreadMessage = useCallback(
+    async (message, emoji) => {
+      const messageId = id(message);
+      if (!messageId || !thread?.id) return;
+      const threadId = thread.id;
+      const previous = (message.reactions || []).find((reaction) => sameId(reaction.userId, userId))?.emoji || null;
+      const next = previous === emoji ? null : emoji;
+      applyThreadReaction(threadId, messageId, userId, next);
+      try {
+        const sealed = next ? await sealThreadReaction(next, thread.participants || []) : null;
+        await threadApi.react(sealed ? { messageId, ...sealed } : { messageId, remove: true });
+      } catch (error) {
+        applyThreadReaction(threadId, messageId, userId, previous);
+        toast.error("Couldn't react", error?.message || "Try again in a moment.");
+      }
+    },
+    [thread?.id, thread?.participants, userId, applyThreadReaction, toast]
+  );
+
+  /** Drop replies from the open thread (deleted here, or by their sender for everyone). */
+  const dropThreadMessages = useCallback((threadId, messageIds) => {
+    const ids = messageIds.map(String);
+    ids.forEach(forgetMessage);
+    setThread((current) =>
+      current && String(current.id) === String(threadId)
+        ? { ...current, messages: (current.messages || []).filter((message) => !ids.includes(id(message))) }
+        : current
+    );
+  }, []);
+
+  /** Delete replies in the open thread; same rules as chat messages. */
+  const deleteThreadMessages = useCallback(
+    async (messageIds, scope = "me") => {
+      if (!messageIds?.length || !thread?.id) return;
+      try {
+        await threadApi.deleteMessages(messageIds, scope);
+        dropThreadMessages(thread.id, messageIds);
+        toast.success(scope === "everyone" ? "Deleted for everyone" : "Removed for you");
+      } catch (error) {
+        toast.error("Couldn't delete", error.message);
+      }
+    },
+    [thread?.id, dropThreadMessages, toast]
+  );
+
   /* =========================== typing =================================== */
 
   const notifyTyping = useCallback(() => {
@@ -1508,11 +1574,73 @@ export function ChatProvider({ children }) {
       );
     };
 
-    /** Someone reacted (or took a reaction back) on a message in the open chat. */
-    const onReaction = async ({ chatId, messageId, userId: reactorId, reaction }) => {
-      if (String(chatId) !== String(activeChatIdRef.current)) return;
+    /** Tell the author of a message that someone reacted to it, unless they're looking at it. */
+    const announceReaction = ({ onScreen, title, body, type, chatId, threadId, onClick }) => {
+      if (onScreen && !document.hidden) return;
+      showNativeMessage({ type, chatId: String(chatId || ""), threadId, title, body, tag: threadId ? `thread:${threadId}` : `chat:${chatId}` }).then(
+        (shown) => {
+          if (!shown) toast.push({ title, text: body, tone: threadId ? "lock" : "message", onClick });
+        }
+      );
+      showDesktopNotification({ title: `${title} · WhatsNew`, body });
+    };
+
+    /** Someone reacted (or took a reaction back): the open chat, the chat list, and a heads-up for the author. */
+    const onReaction = async ({ chatId, messageId, messageSenderId, userId: reactorId, reactorName, reaction }) => {
       const opened = reaction ? await openReaction({ ...reaction, userId: reactorId }, privateKey()) : null;
-      applyReaction(messageId, reactorId, opened?.emoji || null);
+      const emoji = opened?.emoji || null;
+      const isActive = String(chatId) === String(activeChatIdRef.current);
+      if (isActive) applyReaction(messageId, reactorId, emoji);
+
+      const text = isActive ? messagesRef.current.find((message) => sameId(message, messageId))?.text || "" : "";
+      setChats((current) =>
+        sortChats(
+          current.map((chat) => {
+            if (!sameId(chat, chatId)) return chat;
+            if (emoji) {
+              return {
+                ...chat,
+                lastReaction: { userId: String(reactorId), at: new Date().toISOString(), emoji, messageId: String(messageId), text },
+              };
+            }
+            const last = chat.lastReaction;
+            return last && sameId(last.userId, reactorId) && String(last.messageId) === String(messageId)
+              ? { ...chat, lastReaction: null }
+              : chat;
+          })
+        )
+      );
+
+      if (!emoji || !sameId(messageSenderId, userId) || sameId(reactorId, userId)) return;
+      const chat = chatsRef.current.find((candidate) => sameId(candidate, chatId));
+      const name = reactorName || "Someone";
+      announceReaction({
+        onScreen: isActive,
+        title: chat?.type === "group" ? `${name} · ${chat.name || "Group"}` : name,
+        body: text ? `Reacted ${emoji} to "${text}"` : `Reacted ${emoji} to your message`,
+        type: "message",
+        chatId,
+        onClick: () => openChat({ _id: chatId }),
+      });
+    };
+
+    /** The same, for a reply in a private thread. */
+    const onThreadReaction = async ({ threadId, chatId, chatName, messageId, messageSenderId, userId: reactorId, reactorName, reaction }) => {
+      const opened = reaction ? await openReaction({ ...reaction, userId: reactorId }, privateKey()) : null;
+      const emoji = opened?.emoji || null;
+      const isOpen = String(threadId) === String(threadIdRef.current);
+      if (isOpen) applyThreadReaction(threadId, messageId, reactorId, emoji);
+
+      if (!emoji || !sameId(messageSenderId, userId) || sameId(reactorId, userId)) return;
+      announceReaction({
+        onScreen: isOpen,
+        title: `${reactorName || "Someone"} · ${chatName || "Private discussion"}`,
+        body: `Reacted ${emoji} to your private reply`,
+        type: "thread",
+        chatId,
+        threadId: String(threadId),
+        onClick: () => openThreadById(threadId, chatId),
+      });
     };
 
     const onThreadMessage = (event) => {
@@ -1575,6 +1703,9 @@ export function ChatProvider({ children }) {
     socket.on("message-delivered", onDelivered);
     socket.on("message-read", onRead);
     socket.on("message-reaction", onReaction);
+    socket.on("thread:reaction", onThreadReaction);
+    const onThreadDeleted = ({ threadId, messageIds }) => dropThreadMessages(threadId, messageIds || []);
+    socket.on("thread:deleted", onThreadDeleted);
     socket.on("thread:message", onThreadMessage);
     socket.on("thread:delivered", onThreadDelivered);
     socket.on("thread:read", onThreadRead);
@@ -1587,6 +1718,8 @@ export function ChatProvider({ children }) {
       socket.off("message-delivered", onDelivered);
       socket.off("message-read", onRead);
       socket.off("message-reaction", onReaction);
+      socket.off("thread:reaction", onThreadReaction);
+      socket.off("thread:deleted", onThreadDeleted);
       socket.off("thread:message", onThreadMessage);
       socket.off("thread:delivered", onThreadDelivered);
       socket.off("thread:read", onThreadRead);
@@ -1701,6 +1834,8 @@ export function ChatProvider({ children }) {
       retryMessage,
       discardMessage,
       reactToMessage,
+      reactToThreadMessage,
+      deleteThreadMessages,
       openChat,
       closeChat,
       startDraftChat,
@@ -1766,6 +1901,8 @@ export function ChatProvider({ children }) {
       retryMessage,
       discardMessage,
       reactToMessage,
+      reactToThreadMessage,
+      deleteThreadMessages,
       openChat,
       closeChat,
       startDraftChat,

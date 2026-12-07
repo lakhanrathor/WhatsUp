@@ -72,6 +72,10 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
   return (
     <div className="emoji" ref={ref} role="dialog" aria-label="Emoji and stickers">
       <div className="emoji__head">
+        {/* Picking a reaction (no sticker handlers): emoji only. */}
+        {!onSendSticker ? (
+          <span className="emoji__title">Add a reaction</span>
+        ) : (
         <div className="seg emoji__seg">
           <button
             type="button"
@@ -90,6 +94,7 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
             Stickers
           </button>
         </div>
+        )}
 
         <button
           type="button"

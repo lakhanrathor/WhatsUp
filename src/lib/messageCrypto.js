@@ -359,6 +359,13 @@ export async function sealReaction(emoji, chat, userId, message) {
   return wirePayload(await encryptMessage(emoji, recipients));
 }
 
+/** Seal an emoji for a private thread's participants (the server keeps it to them). */
+export async function sealThreadReaction(emoji, participants) {
+  const recipients = threadRecipients(participants);
+  if (!recipients.length) throw new Error("No one in this thread holds a key yet.");
+  return wirePayload(await encryptMessage(emoji, recipients));
+}
+
 async function openMessageBody(message, privateKey) {
   if (!message?.encrypted) return message;
 
@@ -413,11 +420,24 @@ export async function openChatPreviews(chats, privateKey) {
 
   return Promise.all(
     chats.map(async (chat) => {
-      if (!chat.lastMessage?.encrypted) return chat;
+      const lastReaction = await openLastReaction(chat.lastReaction, privateKey);
+      if (!chat.lastMessage?.encrypted) return { ...chat, lastReaction };
       const lastMessage = await openMessage(chat.lastMessage, privateKey);
-      return { ...chat, lastMessage };
+      return { ...chat, lastMessage, lastReaction };
     })
   );
+}
+
+/**
+ * The chat list's newest reaction, as { userId, at, emoji, messageId, text },
+ * or null when its emoji can't be opened here.
+ */
+async function openLastReaction(lastReaction, privateKey) {
+  if (!lastReaction?.message) return null;
+  const message = await openMessage(lastReaction.message, privateKey);
+  const emoji = (message.reactions || []).find((reaction) => sameId(reaction.userId, lastReaction.userId))?.emoji;
+  if (!emoji) return null;
+  return { userId: String(lastReaction.userId), at: lastReaction.at, emoji, messageId: id(message), text: message.text || "" };
 }
 
 /**
