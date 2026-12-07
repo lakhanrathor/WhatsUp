@@ -703,16 +703,31 @@
 }
 
 /* ---- Typing indicator ------------------------------------------------- */
+/* Takes no room of its own: a zero-height strip whose contents rise above it,
+   floating over the bottom of the conversation instead of pushing a plain band
+   between the messages and the composer. */
 .typing {
+  position: relative;
+  z-index: 5;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--sp-2);
-  min-height: 24px;
-  padding: 0 var(--sp-6) var(--sp-2);
+  height: 0;
+  padding: 0 var(--sp-6);
   font-size: var(--text-xs);
-  color: var(--text-3);
+  color: var(--text-2);
   font-weight: 550;
+  pointer-events: none;
   animation: fade-in var(--dur) var(--ease);
+}
+
+/* The name sits in a soft pill too, so it reads over the chat background. */
+.typing > span:last-child {
+  padding: 3px 10px;
+  border-radius: var(--r-full);
+  background: var(--surface-translucent);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
 }
 
 @keyframes fade-in {

@@ -25,12 +25,21 @@ export function chatAvatarSeed(chat, userId) {
 }
 
 export function chatAvatarSrc(chat, userId) {
+  if (chat?.type === "group") return chat.photo || null;
   if (chat?.type !== "private") return null;
   return chatPartner(chat, userId)?.profilePic || null;
 }
 
+/** May this user change the group photo? Any current member, unless the admin limited it to themselves. */
+export function canEditGroupPhoto(chat, userId) {
+  if (chat?.type !== "group" || !isActiveMember(chat, userId)) return false;
+  return chat.photoPermission !== "admins" || isGroupAdmin(chat, userId);
+}
+
+/** Groups can have several admins (`admins`); older groups only have `admin`. */
 export function isGroupAdmin(chat, userId) {
-  return Boolean(chat?.admin) && sameId(chat.admin, userId);
+  if (chat?.admin && sameId(chat.admin, userId)) return true;
+  return (chat?.admins || []).some((admin) => sameId(admin, userId));
 }
 
 /**

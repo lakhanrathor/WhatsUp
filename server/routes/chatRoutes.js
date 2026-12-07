@@ -1,4 +1,5 @@
 const express = require("express");
+const mongoose = require("mongoose");
 
 const Chat = require("../models/Chat");
 const Message = require("../models/Message");
@@ -7,8 +8,12 @@ const ThreadMessage = require("../models/ThreadMessage");
 const User = require("../models/User");
 const cloudinary = require("../config/cloudinary");
 const { uploadSingleAttachment } = require("../middleware/attachmentUpload");
+const upload = require("../middleware/upload");
 const {
   activeMembersOf,
+  adminIdsOf,
+  isAdminOf,
+  setAdmins,
   audienceFor,
   broadcastMessage,
   notifyChatChanged,
@@ -298,7 +303,7 @@ router.post("/send-message", async (req, res) => {
     }
 
     if (chat.type === "group") {
-      const isAdmin = idOf(chat.admin) === String(senderId);
+      const isAdmin = isAdminOf(chat, senderId);
 
       /* Still a participant? */
       const stillMember = activeMembersOf(chat).some(
@@ -684,6 +689,7 @@ router.post("/group-chat", async (req, res) => {
       activeMembers: uniqueMembers,
       removedMembers: [],
       admin,
+      admins: [admin],
     });
     await chat.save();
 
@@ -821,7 +827,7 @@ router.put("/rename-group", async (req, res) => {
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
     // Previously skipped when no adminId was sent, letting anyone rename any group.
-    if (idOf(chat.admin) !== req.userId) {
+    if (!isAdminOf(chat, req.userId)) {
       return res.status(403).json({ message: "Only the admin can rename this group." });
     }
 
@@ -831,6 +837,100 @@ router.put("/rename-group", async (req, res) => {
     const updated = await loadChat(chatId);
     notifyChatChanged(req.app.get("io"), updated);
 
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ----------------------------- group photo ----------------------------- */
+
+/**
+ * Load the group and check the signed-in user may change its photo: a current
+ * member, and the admin when the admin has limited it. Sends the error itself
+ * and returns null when not allowed.
+ */
+async function groupForPhoto(req, res, chatId) {
+  if (!mongoose.isValidObjectId(chatId)) {
+    res.status(400).json({ message: "chatId is required." });
+    return null;
+  }
+  const chat = await Chat.findById(chatId);
+  if (!chat || chat.type !== "group") {
+    res.status(404).json({ message: "Group not found" });
+    return null;
+  }
+  const isAdmin = isAdminOf(chat, req.userId);
+  const isMember = activeMembersOf(chat).some((member) => idOf(member) === req.userId);
+  if (!isMember) {
+    res.status(403).json({ message: "You're not in this group." });
+    return null;
+  }
+  if (chat.photoPermission === "admins" && !isAdmin) {
+    res.status(403).json({ message: "Only the admin can change the group photo." });
+    return null;
+  }
+  return chat;
+}
+
+/* chatId comes in the query, so the check runs before the image is sent on to Cloudinary. */
+router.post(
+  "/group-photo",
+  async (req, res, next) => {
+    try {
+      req.photoGroup = await groupForPhoto(req, res, req.query.chatId);
+      if (req.photoGroup) next();
+    } catch (error) {
+      fail(res, error);
+    }
+  },
+  upload.single("photo"),
+  async (req, res) => {
+    try {
+      if (!req.file) return res.status(400).json({ message: "No image received." });
+      const chat = req.photoGroup;
+      chat.photo = req.file.path;
+      await chat.save();
+      const updated = await loadChat(chat._id);
+      notifyChatChanged(req.app.get("io"), updated);
+      return res.json(updated);
+    } catch (error) {
+      return fail(res, error);
+    }
+  }
+);
+
+router.delete("/group-photo/:chatId", async (req, res) => {
+  try {
+    const chat = await groupForPhoto(req, res, req.params.chatId);
+    if (!chat) return undefined;
+    chat.photo = "";
+    await chat.save();
+    const updated = await loadChat(chat._id);
+    notifyChatChanged(req.app.get("io"), updated);
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/** Admin only: { chatId, mode: "everyone" | "admins" } — who may change the group photo. */
+router.put("/group-photo-permission", async (req, res) => {
+  try {
+    const { chatId, mode } = req.body || {};
+    if (!["everyone", "admins"].includes(mode)) {
+      return res.status(400).json({ message: "mode must be 'everyone' or 'admins'." });
+    }
+    if (!mongoose.isValidObjectId(chatId)) return res.status(400).json({ message: "chatId is required." });
+    const chat = await Chat.findById(chatId);
+    if (!chat || chat.type !== "group") return res.status(404).json({ message: "Group not found" });
+    if (!isAdminOf(chat, req.userId)) {
+      return res.status(403).json({ message: "Only the admin can change who edits the group photo." });
+    }
+    chat.photoPermission = mode;
+    await chat.save();
+    const updated = await loadChat(chat._id);
+    notifyChatChanged(req.app.get("io"), updated);
     return res.json(updated);
   } catch (error) {
     return fail(res, error);
@@ -852,7 +952,7 @@ router.put("/update-message-permission", async (req, res) => {
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== req.userId) {
+    if (!isAdminOf(chat, req.userId)) {
       return res
         .status(403)
         .json({ message: "Only the admin can change messaging permissions." });
@@ -882,7 +982,7 @@ router.put("/add-member", async (req, res) => {
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== req.userId) {
+    if (!isAdminOf(chat, req.userId)) {
       return res.status(403).json({ message: "Only the admin can add members." });
     }
 
@@ -903,6 +1003,45 @@ router.put("/add-member", async (req, res) => {
   }
 });
 
+/* ----------------------------- group admins ----------------------------- */
+
+/**
+ * An admin makes a current member admin ({ makeAdmin: true }) or dismisses an
+ * admin ({ makeAdmin: false }). A group always keeps at least one admin.
+ */
+router.put("/group-admin", async (req, res) => {
+  try {
+    const { chatId, memberId, makeAdmin } = req.body || {};
+    if (!mongoose.isValidObjectId(chatId) || !mongoose.isValidObjectId(memberId)) {
+      return res.status(400).json({ message: "chatId and memberId are required." });
+    }
+    const chat = await Chat.findById(chatId);
+    if (!chat || chat.type !== "group") return res.status(404).json({ message: "Group not found" });
+    if (!isAdminOf(chat, req.userId)) {
+      return res.status(403).json({ message: "Only admins can change who is admin." });
+    }
+    if (!activeMembersOf(chat).some((member) => idOf(member) === String(memberId))) {
+      return res.status(400).json({ message: "They aren't in this group." });
+    }
+
+    const admins = adminIdsOf(chat);
+    if (makeAdmin) {
+      setAdmins(chat, [...admins, String(memberId)]);
+    } else {
+      const rest = admins.filter((id) => id !== String(memberId));
+      if (!rest.length) return res.status(400).json({ message: "A group needs at least one admin." });
+      setAdmins(chat, rest);
+    }
+    await chat.save();
+
+    const updated = await loadChat(chatId);
+    notifyChatChanged(req.app.get("io"), updated);
+    return res.json(updated);
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 /* ---------------------------- remove member ---------------------------- */
 
 router.put("/remove-member", async (req, res) => {
@@ -913,11 +1052,11 @@ router.put("/remove-member", async (req, res) => {
     const chat = await Chat.findById(chatId);
     if (!chat) return res.status(404).json({ message: "Group not found" });
 
-    if (idOf(chat.admin) !== req.userId) {
+    if (!isAdminOf(chat, req.userId)) {
       return res.status(403).json({ message: "Only the admin can remove members." });
     }
-    if (idOf(chat.admin) === String(memberId)) {
-      return res.status(400).json({ message: "The admin can't remove themselves." });
+    if (isAdminOf(chat, memberId)) {
+      return res.status(400).json({ message: "Dismiss them as admin before removing them." });
     }
 
     const alreadyRemoved = (chat.removedMembers || []).some(
@@ -945,7 +1084,7 @@ router.put("/remove-member", async (req, res) => {
 
 router.put("/leave-group", async (req, res) => {
   try {
-    const { chatId, userId: claimed } = req.body;
+    const { chatId, userId: claimed, newAdminId } = req.body;
     if (claimsOther(req, claimed)) return notYou(res);
     const userId = req.userId;
 
@@ -954,12 +1093,22 @@ router.put("/leave-group", async (req, res) => {
     if (chat.type !== "group") {
       return res.status(400).json({ message: "You can only leave group chats." });
     }
+    const stayingIds = activeMembersOf(chat).map(idOf).filter((id) => id !== String(userId));
 
     const isMember = activeMembersOf(chat).some(
       (member) => idOf(member) === String(userId)
     );
     if (!isMember) {
       return res.status(400).json({ message: "You're not a member of this group." });
+    }
+
+    const lastAdmin =
+      isAdminOf(chat, userId) && !adminIdsOf(chat).some((id) => id !== String(userId) && stayingIds.includes(id));
+    if (lastAdmin && stayingIds.length && !stayingIds.includes(String(newAdminId || ""))) {
+      return res.status(409).json({
+        message: "You're the only admin. Choose a member to make admin before you leave.",
+        needsNewAdmin: true,
+      });
     }
 
     const alreadyRemoved = (chat.removedMembers || []).some(
@@ -973,10 +1122,9 @@ router.put("/leave-group", async (req, res) => {
       (member) => idOf(member) !== String(userId)
     );
 
-    /* Hand the admin role to a remaining member so the group stays manageable. */
-    if (idOf(chat.admin) === String(userId) && chat.activeMembers.length > 0) {
-      chat.admin = chat.activeMembers[0];
-    }
+    /* Admins who leave stop being admins; the last one handed the role on (checked above). */
+    const admins = adminIdsOf(chat).filter((id) => id !== String(userId) && stayingIds.includes(id));
+    if (stayingIds.length) setAdmins(chat, lastAdmin ? [String(newAdminId)] : admins); // nobody left: leave it as it was
 
     await chat.save();
 
@@ -1001,7 +1149,7 @@ router.delete("/group/:chatId", async (req, res) => {
     if (chat.type !== "group") {
       return res.status(400).json({ message: "That isn't a group chat." });
     }
-    if (idOf(chat.admin) !== req.userId) {
+    if (!isAdminOf(chat, req.userId)) {
       return res.status(403).json({ message: "Only the admin can delete this group." });
     }
 

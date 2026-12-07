@@ -243,8 +243,20 @@ export const chatApi = {
     api.put("/chat/remove-member", { chatId, memberId, adminId }),
   updatePermission: (chatId, adminId, mode, members) =>
     api.put("/chat/update-message-permission", { chatId, adminId, mode, members }),
+  /** Set the group photo (a cropped image file); any member, or only the admin if limited. */
+  uploadGroupPhoto: (chatId, file) => {
+    const form = new FormData();
+    form.append("photo", file);
+    return api.upload(`/chat/group-photo?chatId=${encodeURIComponent(chatId)}`, form);
+  },
+  removeGroupPhoto: (chatId) => api.del(`/chat/group-photo/${chatId}`),
+  /** Admin only. mode: "everyone" | "admins" — who may change the group photo. */
+  setGroupPhotoPermission: (chatId, mode) => api.put("/chat/group-photo-permission", { chatId, mode }),
   deleteGroup: (chatId, adminId) => api.del(`/chat/group/${chatId}`, { adminId }),
-  leaveGroup: (chatId, userId) => api.put("/chat/leave-group", { chatId, userId }),
+  /** The last admin must name `newAdminId` (a member staying in the group). */
+  leaveGroup: (chatId, userId, newAdminId) => api.put("/chat/leave-group", { chatId, userId, newAdminId }),
+  /** Admins only: make a member admin (true) or dismiss an admin (false). */
+  setGroupAdmin: (chatId, memberId, makeAdmin) => api.put("/chat/group-admin", { chatId, memberId, makeAdmin }),
 };
 
 /* ==========================  Threads  =================================== */

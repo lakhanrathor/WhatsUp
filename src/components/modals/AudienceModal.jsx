@@ -5,7 +5,7 @@ import Icon from "../ui/Icon";
 import UserRow from "../ui/UserRow";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
-import { activeMembersOf, otherActiveMembers } from "../../lib/chat";
+import { activeMembersOf, isGroupAdmin, otherActiveMembers } from "../../lib/chat";
 import { id, sameId } from "../../lib/format";
 
 /**
@@ -156,7 +156,7 @@ export default function AudienceModal({ open, onClose }) {
                 selected={picked.includes(id(member))}
                 onClick={() => toggle(id(member))}
                 badge={
-                  sameId(member, activeChat?.admin) ? (
+                  isGroupAdmin(activeChat, id(member)) ? (
                     <span className="badge badge--brand">Admin</span>
                   ) : null
                 }

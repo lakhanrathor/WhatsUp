@@ -38,6 +38,27 @@ function activeMembersOf(chat) {
   return members.filter((member) => !removed.has(idOf(member)));
 }
 
+/** A group's admins as string ids: `admins`, or just `admin` on groups older than that field. */
+function adminIdsOf(chat) {
+  const ids = (chat?.admins || []).map(idOf);
+  if (chat?.admin && !ids.includes(idOf(chat.admin))) ids.unshift(idOf(chat.admin));
+  return ids.filter(Boolean);
+}
+
+function isAdminOf(chat, userId) {
+  return adminIdsOf(chat).includes(String(userId));
+}
+
+/**
+ * Store a new admin list and keep `admin` pointing at one of them (the first),
+ * so older clients still see a valid admin.
+ */
+function setAdmins(chat, ids) {
+  const unique = [...new Set(ids.map(String))];
+  chat.admins = unique;
+  chat.admin = unique[0] || null;
+}
+
 function emitToUsers(io, userIds, event, payload) {
   if (!io) return;
   const seen = new Set();
@@ -173,6 +194,9 @@ module.exports = {
   idOf,
   emitToUsers,
   activeMembersOf,
+  adminIdsOf,
+  isAdminOf,
+  setAdmins,
   audienceFor,
   broadcastMessage,
   notifyChatChanged,

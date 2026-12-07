@@ -35,9 +35,29 @@ const chatSchema = new mongoose.Schema({
     }
   }],
 
+  /** The first admin (kept for older clients); always one of `admins` once that's set. */
   admin:{
     type:mongoose.Schema.Types.ObjectId,
     ref:"User"
+  },
+
+  /** Every admin of a group. Empty on groups made before multiple admins: then `admin` alone. */
+  admins:[{
+    type:mongoose.Schema.Types.ObjectId,
+    ref:"User"
+  }],
+
+  /** Group photo (a Cloudinary URL); empty means the initials avatar. */
+  photo:{
+    type:String,
+    default:""
+  },
+
+  /** Who may change or remove the group photo: any member (default) or only the admin. */
+  photoPermission:{
+    type:String,
+    enum:["everyone","admins"],
+    default:"everyone"
   },
 
   hiddenFor:[{

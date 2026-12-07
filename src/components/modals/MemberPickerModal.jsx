@@ -8,7 +8,7 @@ import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { useToast } from "../../context/ToastContext";
 import { chatApi } from "../../lib/api";
-import { activeMembersOf, otherActiveMembers } from "../../lib/chat";
+import { activeMembersOf, isGroupAdmin, otherActiveMembers } from "../../lib/chat";
 import { id, sameId } from "../../lib/format";
 
 const COPY = {
@@ -82,7 +82,7 @@ export default function MemberPickerModal({ mode, open, onClose, onDone }) {
 
     const needle = query.trim().toLowerCase();
     return otherActiveMembers(activeChat, user.id).filter((member) => {
-      if (isRemove && sameId(member, activeChat?.admin)) return false;
+      if (isRemove && isGroupAdmin(activeChat, id(member))) return false; // dismiss as admin first
       return !needle || (member.username || "").toLowerCase().includes(needle);
     });
   }, [isAdd, isRemove, results, memberIds, activeChat, user.id, query]);

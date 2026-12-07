@@ -374,6 +374,13 @@ button.user-row:active {
   border-bottom: 1px solid var(--border);
 }
 
+.group-hero__photo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--sp-2);
+}
+
 .group-hero__name {
   font-size: var(--text-lg);
   font-weight: 680;

@@ -8,7 +8,7 @@ const Sticker = require("../models/Sticker");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
 const User = require("../models/User");
-const { emitToUsers, idOf, userRoom } = require("./realtime");
+const { adminIdsOf, emitToUsers, idOf, setAdmins, userRoom } = require("./realtime");
 
 /** Delete chats outright, with their messages, threads and queued sends. */
 async function purgeChats(chatIds) {
@@ -67,7 +67,9 @@ async function deleteAccount(io, userId) {
       group.messagingPermission.blockedMembers = (group.messagingPermission.blockedMembers || []).filter((m) => idOf(m) !== String(id));
     }
     group.unreadCounts?.delete?.(String(id));
-    if (idOf(group.admin) === String(id)) group.admin = others[0];
+    // Drop them from the admins; if nobody's left in charge, the next member takes over.
+    const admins = adminIdsOf(group).filter((admin) => admin !== String(id) && others.some((m) => idOf(m) === admin));
+    setAdmins(group, admins.length ? admins : [idOf(others[0])]);
     // eslint-disable-next-line no-await-in-loop
     await group.save();
   }
