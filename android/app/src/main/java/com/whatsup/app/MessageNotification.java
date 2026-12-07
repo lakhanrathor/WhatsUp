@@ -6,9 +6,13 @@ import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.Drawable;
 import android.os.Build;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
+import androidx.core.content.ContextCompat;
 import java.util.Map;
 import org.json.JSONObject;
 
@@ -53,6 +57,7 @@ final class MessageNotification {
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_launcher_brand_foreground)
+            .setLargeIcon(appLogo(context)) // the full-colour logo; the small icon must stay one colour
             .setColor(0xFF6366F1)
             .setContentTitle(data.get("title"))
             .setContentText(data.get("body"))
@@ -67,6 +72,25 @@ final class MessageNotification {
         } catch (SecurityException ignored) {
             return false; // notifications turned off: delivery is still reported by handle()
         }
+    }
+
+    private static Bitmap logo;
+
+    /** The round launcher icon drawn into a bitmap (it's an adaptive icon, not a plain image). */
+    private static Bitmap appLogo(Context context) {
+        if (logo != null) return logo;
+        try {
+            Drawable icon = ContextCompat.getDrawable(context, R.mipmap.ic_launcher_round);
+            if (icon == null) return null;
+            int size = Math.round(64 * context.getResources().getDisplayMetrics().density);
+            Bitmap bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+            icon.setBounds(0, 0, size, size);
+            icon.draw(new Canvas(bitmap));
+            logo = bitmap;
+        } catch (RuntimeException ignored) {
+            // No logo is better than no notification.
+        }
+        return logo;
     }
 
     private static void reportDelivered(Context context, Map<String, String> data) {
