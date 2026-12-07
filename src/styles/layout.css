@@ -47,6 +47,7 @@
   min-width: 0;
   min-height: 0;
   background: var(--surface-2);
+  overflow: hidden; /* clips the chat wallpaper that runs on behind the composer */
 }
 
 .app__thread {

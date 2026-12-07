@@ -115,7 +115,9 @@
 .chat-body::before {
   content: "";
   position: absolute;
-  inset: 0;
+  /* Runs on down behind the composer, so the strip around it isn't a plain band;
+     .app__main clips the overrun. */
+  inset: 0 0 -400px 0;
   z-index: 0;
   background-image: var(--chat-bg-image, none);
   background-size: var(--chat-bg-size, auto);
