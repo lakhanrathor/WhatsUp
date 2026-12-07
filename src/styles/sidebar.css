@@ -162,9 +162,11 @@
 }
 
 .side-action:hover {
-  background: var(--surface-3);
+  background-color: var(--surface-3); /* not `background`: that would wipe the primary button's gradient */
   border-color: var(--border-2);
   color: var(--text);
+  transform: translateY(-2px); /* a small lift so the hover is felt, not just seen */
+  box-shadow: var(--shadow-sm);
 }
 
 .side-action:active {
@@ -179,8 +181,10 @@
 }
 
 .side-action--primary:hover {
+  border-color: transparent;
   color: #fff;
-  filter: brightness(1.08);
+  box-shadow: var(--shadow-brand), var(--shadow-md);
+  filter: brightness(1.12);
 }
 
 .side-action__label {

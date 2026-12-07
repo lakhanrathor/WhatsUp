@@ -178,29 +178,30 @@
 /* =============================  LIGHT  =================================== */
 :root[data-theme="light"] {
   color-scheme: light;
+  --info-500: #1d6fd8; /* read ticks: the cyan vanishes on a light background */
 
-  --canvas: #f4f6fb;
-  --canvas-glow-1: rgba(99, 102, 241, 0.13);
-  --canvas-glow-2: rgba(139, 92, 246, 0.09);
+  --canvas: #efebe4; /* warm paper instead of cold blue-white: easier on the eyes */
+  --canvas-glow-1: rgba(99, 102, 241, 0.07);
+  --canvas-glow-2: rgba(139, 92, 246, 0.05);
 
-  --surface: #ffffff;
-  --surface-2: #f4f6fb;
-  --surface-3: #e9edf6;
-  --surface-hover: rgba(15, 21, 35, 0.035);
-  --surface-active: rgba(15, 21, 35, 0.06);
-  --surface-translucent: rgba(255, 255, 255, 0.82);
+  --surface: #fbf9f5;
+  --surface-2: #f4f1eb;
+  --surface-3: #ebe6dd;
+  --surface-hover: rgba(70, 50, 20, 0.045);
+  --surface-active: rgba(70, 50, 20, 0.075);
+  --surface-translucent: rgba(251, 249, 245, 0.85);
 
-  --border: #e5e9f2;
-  --border-2: #d7dde9;
-  --border-strong: #c3ccdd;
+  --border: #e6e0d6;
+  --border-2: #d9d2c6;
+  --border-strong: #c4bcae;
 
-  --text: #0f1523;
-  --text-2: #515c72;
-  --text-3: #838ea4;
+  --text: #1f1d1a;
+  --text-2: #4e4a44;
+  --text-3: #6c675f;
   --text-inverse: #ffffff;
 
   --bubble-in: #ffffff;
-  --bubble-in-border: #e5e9f2;
+  --bubble-in-border: #e6e0d6;
   --bubble-out: var(--grad-brand);
   --bubble-out-text: #ffffff;
 
@@ -220,3 +221,4 @@
     var(--surface-2) 80%
   );
 }
+

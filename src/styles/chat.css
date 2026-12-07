@@ -566,7 +566,8 @@
   color: #7ff0d0;
 }
 
-:root[data-theme="light"] .bubble__ticks--read {
+/* Only on the purple outgoing bubble: on the light chat list this pale mint was unreadable. */
+:root[data-theme="light"] .bubble .bubble__ticks--read {
   color: #b8fce8;
 }
 
