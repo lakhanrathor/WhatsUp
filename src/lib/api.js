@@ -175,6 +175,11 @@ export const authApi = {
   verifyResetCode: (email, code) => api.post("/auth/verify-code", { email, code, purpose: "reset" }),
   resetPassword: (payload) => api.post("/auth/reset-password", payload),
 
+  /* --- sign in with Google --- */
+  googleConfig: () => api.get("/auth/google/config"),
+  /** { idToken } signs in (or replies { newAccount }); add { username, keyBundle } to create the account. */
+  google: (payload) => api.post("/auth/google", payload),
+
   /** { username?, about? } -> { username, about, email, profilePic }. 409 when the username is taken. */
   updateProfile: (changes) => api.put("/auth/profile", changes),
   removeProfilePic: () => api.del("/auth/profile-pic"),

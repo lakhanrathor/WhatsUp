@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AuthLayout from "../components/auth/AuthLayout";
+import GoogleSignIn from "../components/auth/GoogleSignIn";
 import PasswordField from "../components/auth/PasswordField";
 import Icon from "../components/ui/Icon";
 import { useAuth } from "../context/AuthContext";
@@ -92,6 +93,8 @@ export default function Login() {
           {busy ? "Signing in…" : "Sign in"}
         </button>
       </form>
+
+      <GoogleSignIn />
     </AuthLayout>
   );
 }

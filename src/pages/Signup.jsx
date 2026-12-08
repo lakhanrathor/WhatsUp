@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AuthLayout from "../components/auth/AuthLayout";
+import GoogleSignIn from "../components/auth/GoogleSignIn";
 import OtpField from "../components/auth/OtpField";
 import PasswordField from "../components/auth/PasswordField";
 import Icon from "../components/ui/Icon";
@@ -296,6 +297,8 @@ export default function Signup() {
           {busy ? "Sending code…" : "Send verification code"}
         </button>
       </form>
+
+      <GoogleSignIn />
     </AuthLayout>
   );
 }

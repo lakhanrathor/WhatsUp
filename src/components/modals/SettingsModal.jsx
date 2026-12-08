@@ -21,7 +21,7 @@ const ENCRYPTION_COPY = {
   ready: {
     tone: "success",
     label: "Active",
-    hint: "Your identity key is unlocked in this browser. Only you can decrypt it — it's stored sealed with your password.",
+    hint: "Your identity key is unlocked in this browser. Only you can decrypt it — it's stored sealed with your password (or, for Google accounts, your encryption passphrase).",
   },
   locked: {
     tone: "muted",

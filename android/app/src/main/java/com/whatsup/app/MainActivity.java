@@ -12,6 +12,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(CallActionsPlugin.class);
         registerPlugin(FilesPlugin.class);
+        registerPlugin(GoogleSignInPlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         handleCallIntent(getIntent());

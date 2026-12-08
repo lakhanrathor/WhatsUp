@@ -29,6 +29,7 @@ const KEYS = {
   email: "whatsup:email",
   about: "whatsup:about",
   profilePic: "whatsup:profilePic",
+  hasPassword: "whatsup:hasPassword",
 };
 
 /**
@@ -54,6 +55,7 @@ function readStoredUser() {
       email: localStorage.getItem(KEYS.email) || "",
       about: localStorage.getItem(KEYS.about) || "",
       profilePic: localStorage.getItem(KEYS.profilePic) || "",
+      hasPassword: localStorage.getItem(KEYS.hasPassword) !== "false",
     };
   } catch {
     return null;
@@ -72,9 +74,23 @@ function persist(user) {
     localStorage.setItem(KEYS.email, user.email || "");
     localStorage.setItem(KEYS.about, user.about || "");
     localStorage.setItem(KEYS.profilePic, user.profilePic || "");
+    localStorage.setItem(KEYS.hasPassword, String(user.hasPassword !== false));
   } catch {
     /* storage unavailable — session stays in memory only */
   }
+}
+
+/** The session a sign-in reply describes. hasPassword false: a Google account with an encryption passphrase. */
+function sessionUser(data) {
+  return {
+    token: data.token,
+    id: String(data.userId),
+    username: data.username,
+    email: data.email,
+    about: data.about || "",
+    profilePic: data.profilePic || "",
+    hasPassword: data.hasPassword !== false,
+  };
 }
 
 export function AuthProvider({ children }) {
@@ -196,14 +212,7 @@ export function AuthProvider({ children }) {
     async (email, password) => {
       const payload = await buildLoginPayload(email, password);
       const data = await authApi.login(email, payload);
-      const next = {
-        token: data.token,
-        id: String(data.userId),
-        username: data.username,
-        email: data.email,
-        about: data.about || "",
-        profilePic: data.profilePic || "",
-      };
+      const next = sessionUser(data);
 
       // Persist first: the key upload below authenticates with this token.
       persist(next);
@@ -214,6 +223,50 @@ export function AuthProvider({ children }) {
       return next;
     },
     [establishKeys, buildLoginPayload]
+  );
+
+  /* ---- Sign in with Google: the key is sealed with the password, or for accounts
+     made with Google, with an encryption passphrase the server never sees ---- */
+
+  /** Step 1: { newAccount, email, name }, or a sign-in reply to finish with finishGoogle. */
+  const googleAuth = useCallback((idToken) => authApi.google({ idToken }), []);
+
+  /** Step 2: unlock the key first, so a wrong password or passphrase doesn't sign in half-way. */
+  const finishGoogle = useCallback(
+    async (data, secret) => {
+      let keys = null;
+      if (data.keyBundle && isCryptoAvailable()) {
+        try {
+          keys = await unlockIdentity(data.keyBundle, secret);
+        } catch {
+          throw new Error(`That ${data.hasPassword === false ? "passphrase" : "password"} isn't right.`);
+        }
+      }
+      const next = sessionUser(data);
+      persist(next);
+      setUser(next);
+      if (keys) await applyKeys(next.id, keys);
+      else await establishKeys(next, secret, null); // no key yet (or no WebCrypto): best effort, as at sign-in
+      return next;
+    },
+    [applyKeys, establishKeys]
+  );
+
+  /** New account from Google: the key is made and sealed here, with the chosen passphrase. */
+  const googleSignup = useCallback(
+    async (idToken, username, passphrase) => {
+      if (!isCryptoAvailable()) {
+        throw new Error("Open WhatsNew over HTTPS (or in the app) to create an account.");
+      }
+      const created = await createIdentity(passphrase);
+      const data = await authApi.google({ idToken, username, keyBundle: created.bundle });
+      const next = sessionUser(data);
+      persist(next);
+      setUser(next);
+      await applyKeys(next.id, created.keys);
+      return next;
+    },
+    [applyKeys]
   );
 
   /**
@@ -258,9 +311,14 @@ export function AuthProvider({ children }) {
     return authApi.resetPassword(payload);
   }, []);
 
-  /** Permanently delete this account (password checked like sign-in), then sign out here. */
+  /** Permanently delete this account (password checked like sign-in, or a fresh Google sign-in), then sign out here. */
   const deleteAccount = useCallback(
-    async (password) => {
+    async (password, googleIdToken) => {
+      if (googleIdToken) {
+        await authApi.deleteAccount({ googleIdToken });
+        logoutRef.current();
+        return;
+      }
       const { authSecret, password: raw } = await buildLoginPayload(user.email, password);
       await authApi.deleteAccount(authSecret ? { authSecret } : { password: raw });
       logoutRef.current();
@@ -379,6 +437,9 @@ export function AuthProvider({ children }) {
       updateUser,
       resetPassword,
       deleteAccount,
+      googleAuth,
+      finishGoogle,
+      googleSignup,
       /* encryption */
       encryption: {
         status: keyState.status,
@@ -390,7 +451,7 @@ export function AuthProvider({ children }) {
       unlockKeys,
       getKeys,
     }),
-    [user, login, signup, logout, updateProfilePic, updateUser, resetPassword, deleteAccount, keyState, fingerprint, unlockKeys, getKeys]
+    [user, login, signup, logout, updateProfilePic, updateUser, resetPassword, deleteAccount, googleAuth, finishGoogle, googleSignup, keyState, fingerprint, unlockKeys, getKeys]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

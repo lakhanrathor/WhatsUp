@@ -19,3 +19,7 @@
 # If you keep the line number information, uncomment this to
 # hide the original source file name.
 #-renamesourcefileattribute SourceFile
+
+# Credential Manager finds its Play Services provider by reflection (Google sign-in, v1.0.11).
+-if class androidx.credentials.CredentialManager
+-keep class androidx.credentials.playservices.** { *; }

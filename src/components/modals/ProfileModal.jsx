@@ -4,6 +4,7 @@ import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import ImageCropModal from "./ImageCropModal";
 import PasswordField from "../auth/PasswordField";
+import GoogleButton from "../auth/GoogleButton";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
 import { hasPhoto } from "../../context/PhotoViewerContext";
@@ -46,8 +47,9 @@ export default function ProfileModal({ open, onClose }) {
     setDeletePassword("");
   }, [open, user?.username, user?.about]);
 
-  const confirmDelete = async () => {
-    if (!deletePassword) {
+  /** googleIdToken: a Google account (no password) confirming with a fresh Google sign-in. */
+  const confirmDelete = async (googleIdToken) => {
+    if (!googleIdToken && !deletePassword) {
       setError("Enter your password to delete your account.");
       return;
     }
@@ -63,7 +65,7 @@ export default function ProfileModal({ open, onClose }) {
     setDeleting(true);
     setError("");
     try {
-      await deleteAccount(deletePassword); // signs out on success
+      await deleteAccount(deletePassword, googleIdToken); // signs out on success
       toast.success("Account deleted", "To use WhatsNew again, create a new account.");
     } catch (deleteError) {
       setError(deleteError.message); // e.g. wrong password
@@ -250,6 +252,7 @@ export default function ProfileModal({ open, onClose }) {
                 Permanently deletes your account, your one-to-one chats and everything you've sent, and removes
                 you from groups. It can't be undone; to use WhatsNew again you'd create a new account.
               </span>
+              {user.hasPassword ? (
               <PasswordField
                 id="delete-password"
                 value={deletePassword}
@@ -257,16 +260,24 @@ export default function ProfileModal({ open, onClose }) {
                 label="Your password"
                 placeholder="Enter your password to confirm"
                 autoComplete="current-password"
-                onEnter={confirmDelete}
+                onEnter={() => confirmDelete()}
               />
+              ) : (
+                <>
+                  <span className="field__hint">Confirm it's you with the Google account you sign in with.</span>
+                  <GoogleButton label="Confirm with Google" onToken={confirmDelete} onError={setError} disabled={deleting} />
+                </>
+              )}
               <div className="profile-photo__actions">
                 <button type="button" className="btn btn--sm btn--secondary" onClick={() => setDeleteOpen(false)} disabled={deleting}>
                   Keep my account
                 </button>
-                <button type="button" className="btn btn--sm btn--danger" onClick={confirmDelete} disabled={deleting}>
+                {user.hasPassword && (
+                <button type="button" className="btn btn--sm btn--danger" onClick={() => confirmDelete()} disabled={deleting}>
                   {deleting ? <span className="spinner" /> : <Icon name="trash" size={14} />}
                   Delete forever
                 </button>
+                )}
               </div>
             </>
           )}

@@ -377,3 +377,37 @@
   font-weight: 600;
   color: var(--brand-500);
 }
+
+/* ---- Continue with Google ---- */
+.auth__or {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  margin: var(--sp-5) 0 var(--sp-4);
+  color: var(--text-3);
+  font-size: var(--text-xs);
+}
+
+.auth__or::before,
+.auth__or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+/* Google draws its own button in here (web). */
+.google-btn-slot {
+  display: flex;
+  justify-content: center;
+  min-height: 44px;
+}
+
+.google-btn-slot--busy {
+  opacity: 0.6;
+  pointer-events: none;
+}
+
+.google-btn {
+  gap: var(--sp-2);
+}

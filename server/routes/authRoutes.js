@@ -11,6 +11,7 @@ const upload = require("../middleware/upload");
 const requireAuth = require("../middleware/auth");
 const { forgetSessionCache } = requireAuth;
 const { mailerStatus, sendVerificationCode } = require("../lib/mailer");
+const { verifyGoogleIdToken, googleClientId } = require("../lib/google");
 
 const { fail } = require("../lib/respond");
 
@@ -496,6 +497,7 @@ router.post("/reset-password", async (req, res) => {
     if (!user) return res.status(404).json({ message: "No account to reset. Request a new code." });
 
     user.password = await bcrypt.hash(authSecret, 10);
+    user.hasPassword = true; // also how a Google account with a forgotten passphrase starts over
     user.authSalt = authSalt;
     user.authIterations = Number(authIterations);
     user.authVersion = Number(authVersion) || 1;
@@ -574,6 +576,9 @@ router.post("/login", async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: "No account with this email. Create an account first.", noAccount: true });
     }
+    if (user.hasPassword === false) {
+      return res.status(400).json({ message: "This account signs in with Google. Use \"Continue with Google\"." });
+    }
     if (!(await bcrypt.compare(credential, user.password))) {
       const result = await recordLoginFailure(normalizedEmail);
       if (result.lockedUntil) return res.status(429).json({ message: LOCKED_MESSAGE, lockedUntil: result.lockedUntil });
@@ -605,20 +610,91 @@ router.post("/login", async (req, res) => {
       }
     }
 
-    const token = jwt.sign({ id: user._id }, process.env.JWT_SECRET, {
-      expiresIn: "7d",
-    });
+    return res.json(sessionReply(user));
+  } catch (error) {
+    return fail(res, error);
+  }
+});
 
-    return res.json({
-      token,
-      userId: user._id,
-      username: user.username,
-      email: user.email,
-      about: user.about || "",
-      profilePic: user.profilePic,
-      // Sealed with the user's password — only their browser can open it.
-      keyBundle: serializeKeyBundle(user),
-    });
+/** What a successful sign-in returns. `user` must include KEY_FIELDS. */
+function sessionReply(user) {
+  return {
+    token: jwt.sign({ id: user._id }, process.env.JWT_SECRET, { expiresIn: "7d" }),
+    userId: user._id,
+    username: user.username,
+    email: user.email,
+    about: user.about || "",
+    profilePic: user.profilePic,
+    // False: the key below is sealed with an encryption passphrase, not a password.
+    hasPassword: user.hasPassword !== false,
+    // Sealed with the user's password or passphrase: only their browser can open it.
+    keyBundle: serializeKeyBundle(user),
+  };
+}
+
+/* --------------------------- sign in with Google --------------------------- */
+
+/** The web client ID (not a secret); null hides the Google button. */
+router.get("/google/config", (req, res) => {
+  res.json({ clientId: googleClientId() || null });
+});
+
+/**
+ * Sign in, or sign up, with a Google ID token. An account with the same
+ * (Google-verified) email is linked to this Google account. With no account yet,
+ * replies { newAccount } until the browser sends a username and a key bundle
+ * sealed with the passphrase the person chose; the server never sees it.
+ */
+router.post("/google", async (req, res) => {
+  try {
+    if (!googleClientId()) return res.status(503).json({ message: "Google sign-in isn't set up on this server." });
+    const google = await verifyGoogleIdToken(req.body?.idToken);
+    if (!google) return res.status(401).json({ message: "Google sign-in didn't go through. Try again." });
+
+    let user = await User.findOne({ googleId: google.sub }).select(KEY_FIELDS);
+    if (!user) {
+      user = await User.findOne({ email: google.email }).select(`${KEY_FIELDS} +googleId`);
+      if (user?.googleId) {
+        return res.status(409).json({ message: "This email's account is linked to a different Google account." });
+      }
+      if (user) {
+        user.googleId = google.sub;
+        user.emailVerifiedAt ||= new Date(); // Google has verified it
+        await user.save();
+      }
+    }
+
+    if (!user) {
+      if (req.body?.username === undefined) {
+        return res.json({ newAccount: true, email: google.email, name: google.name });
+      }
+      const name = await checkUsername(req.body.username);
+      if (name.problem) return res.status(name.status).json({ message: name.problem });
+      const keyProblem = validateKeyBundle(req.body.keyBundle);
+      if (keyProblem) return res.status(400).json({ message: keyProblem });
+
+      user = new User({
+        username: name.value,
+        email: google.email,
+        // Never matches anything: these accounts can't use the password sign-in.
+        password: await bcrypt.hash(crypto.randomBytes(32).toString("base64"), 10),
+        hasPassword: false,
+        googleId: google.sub,
+        emailVerifiedAt: new Date(),
+      });
+      applyKeyBundle(user, req.body.keyBundle);
+      try {
+        await user.save();
+      } catch (error) {
+        if (isDuplicateUsername(error)) {
+          return res.status(409).json({ message: `"${name.value}" is taken. Try another username.` });
+        }
+        if (error?.code === 11000) return res.status(409).json({ message: "This account was just created. Sign in again." });
+        throw error;
+      }
+    }
+
+    return res.json(sessionReply(user));
   } catch (error) {
     return fail(res, error);
   }
@@ -797,13 +873,22 @@ router.put("/profile", requireAuth, async (req, res) => {
 router.delete("/account", requireAuth, async (req, res) => {
   try {
     const credential = req.body?.authSecret || req.body?.password;
-    if (!credential) return res.status(400).json({ message: "Enter your password to delete your account." });
+    const googleIdToken = req.body?.googleIdToken;
+    if (!credential && !googleIdToken) {
+      return res.status(400).json({ message: "Enter your password to delete your account." });
+    }
 
-    const user = await User.findById(req.userId).select("email password");
+    const user = await User.findById(req.userId).select("email password +googleId");
     if (!user) return res.status(404).json({ message: "Account not found." });
-    if (await loginLock(user.email)) return res.status(429).json({ message: LOCKED_MESSAGE });
 
-    if (!(await bcrypt.compare(credential, user.password))) {
+    if (googleIdToken) {
+      const google = await verifyGoogleIdToken(googleIdToken);
+      if (!google || !user.googleId || google.sub !== user.googleId) {
+        return res.status(403).json({ message: "Confirm with the Google account you sign in with." });
+      }
+    } else if (await loginLock(user.email)) {
+      return res.status(429).json({ message: LOCKED_MESSAGE });
+    } else if (!(await bcrypt.compare(credential, user.password))) {
       const result = await recordLoginFailure(user.email);
       return res
         .status(result.lockedUntil ? 429 : 403)

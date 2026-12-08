@@ -63,6 +63,22 @@ new mongoose.Schema({
     },
 
     /**
+     * False for accounts made with Google: `password` is then a random hash nobody
+     * knows, and the encryption key is sealed with a passphrase instead. A
+     * password reset sets it back to true.
+     */
+    hasPassword:{
+        type:Boolean,
+        default:true
+    },
+
+    /** Google's account id ("sub"), once this account has signed in with Google. No default: the index skips unset ones. */
+    googleId:{
+        type:String,
+        select:false
+    },
+
+    /**
      * When this address was proved by an emailed code. Null on accounts created
      * before verification existed — sign-in deliberately doesn't check it, so
      * those accounts keep working.
@@ -160,6 +176,7 @@ userSchema.statics.USERNAME_COLLATION = { locale: "en", strength: 2 };
 
 // Can't be built while duplicates exist; lib/migrations.js renames them first, then builds it.
 userSchema.index({ username: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
+userSchema.index({ googleId: 1 }, { unique: true, sparse: true });
 
 module.exports =
 mongoose.model(
