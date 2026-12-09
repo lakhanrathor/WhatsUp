@@ -50,6 +50,12 @@ export function LiveBackdrop() {
 export function LiveControls() {
   const { live, localStream, facing, toggleCamera, flipCamera, endLive } = useLive();
   const [spot, setSpot] = useState(null); // { x, y } once dragged
+  // Your own picture is off unless you ask for it, so this feels like chatting, not a call. Remembered on this device.
+  const [showSelf, setShowSelf] = useState(() => localStorage.getItem("whatsup:liveSelfView") === "1");
+  const toggleSelf = () => {
+    localStorage.setItem("whatsup:liveSelfView", showSelf ? "0" : "1");
+    setShowSelf(!showSelf);
+  };
   const drag = useRef(null);
 
   const onPointerDown = (event) => {
@@ -88,6 +94,17 @@ export function LiveControls() {
           <Icon name={localStream ? "video" : "videoOff"} size={18} />
         </button>
         {localStream && (
+          <button
+            type="button"
+            className="live-bar__btn"
+            onClick={toggleSelf}
+            aria-label={showSelf ? "Hide your own video" : "Show your own video"}
+            title={showSelf ? "Hide my preview (they still see you)" : "Show my preview"}
+          >
+            <Icon name={showSelf ? "eyeOff" : "eye"} size={18} />
+          </button>
+        )}
+        {localStream && (
           <button type="button" className="live-bar__btn" onClick={flipCamera} aria-label="Switch camera" title="Switch camera">
             <Icon name="cameraFlip" size={18} />
           </button>
@@ -103,7 +120,7 @@ export function LiveControls() {
         </button>
       </div>
 
-      {localStream && (
+      {localStream && showSelf && (
         <div
           className="live-pip"
           style={spot ? { left: spot.x, top: spot.y, right: "auto", bottom: "auto" } : undefined}
