@@ -2781,6 +2781,11 @@
   object-fit: cover;
 }
 
+/* A phone's tall picture on a wide screen (or the reverse): show all of it, as the sender sees it. */
+.live-stage__video.vcall__video--whole {
+  object-fit: contain;
+}
+
 .live-stage__video--hidden {
   visibility: hidden;
 }
