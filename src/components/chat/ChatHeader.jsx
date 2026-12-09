@@ -7,6 +7,7 @@ import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { canEncryptChat } from "../../lib/messageCrypto";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
+import { useLive } from "../../context/LiveContext";
 import { useCall } from "../../context/CallContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
@@ -34,6 +35,8 @@ export default function ChatHeader({
   const { isOnline } = useSocket();
   const { openPhoto } = usePhotoViewer();
   const { startCall, call, videoCallsEnabled } = useCall();
+  const { live, startLive, endLive } = useLive();
+  const liveOnHere = Boolean(chat && live?.chatId === String(chat._id) && live.status !== "incoming");
   const { getKeys } = useAuth();
   const toast = useToast();
   const dialog = useDialog();
@@ -357,6 +360,21 @@ export default function ChatHeader({
             >
               Scheduled messages
             </MenuItem>
+
+            {/* Video chat: silent video behind this conversation (1:1 chats). */}
+            {chat && !isGroup && !isSelf && (
+              <MenuItem
+                icon="live"
+                disabled={Boolean(call) || Boolean(live && live.chatId !== String(chat._id))}
+                onClick={() => {
+                  setMenuOpen(false);
+                  if (liveOnHere) endLive("ended");
+                  else startLive(chat, partner);
+                }}
+              >
+                {liveOnHere ? "Stop video chat" : "Video chat"}
+              </MenuItem>
+            )}
 
             {chat && (
               <>

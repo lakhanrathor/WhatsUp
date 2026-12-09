@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import Sidebar from "../components/sidebar/Sidebar";
 import ChatView from "../components/chat/ChatView";
 import ThreadPanel from "../components/thread/ThreadPanel";
+import LiveRequest from "../components/chat/LiveRequest";
 import AudienceModal from "../components/modals/AudienceModal";
 import EncryptionInfoModal from "../components/modals/EncryptionInfoModal";
 import ForwardModal from "../components/modals/ForwardModal";
@@ -298,6 +299,9 @@ export default function ChatApp() {
         onClose={closeModal}
         messageIds={forwarding}
       />
+
+      {/* "X wants to turn on video chat", wherever you are in the app. */}
+      <LiveRequest />
 
       <ScheduleModal open={modal === "schedule"} onClose={closeModal} />
 

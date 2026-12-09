@@ -1,3 +1,5 @@
+import { LiveBackdrop, LiveControls } from "./LiveStage";
+import { useLive } from "../../context/LiveContext";
 import { useCallback, useState } from "react";
 import CallOverlay from "./CallOverlay";
 import ChatHeader from "./ChatHeader";
@@ -94,6 +96,7 @@ export default function ChatView({
     closeChat,
     hideChats,
   } = useChat();
+  const { live } = useLive();
   const dialog = useDialog();
   /* Reacting from a held (selected) message ends the selection, as it does on phones. */
   const react = useCallback(
@@ -160,9 +163,12 @@ export default function ChatView({
 
   const isGroup = activeChat?.type === "group";
   const encryption = encryptionStatusFor(activeChat, userId, getKeys());
+  /* Video chat in this conversation: their video behind it, and its own theme (CSS: .app__main--live). */
+  const liveHere = live && live.status !== "incoming" && activeChat && live.chatId === String(activeChat._id);
 
   return (
-    <main className="app__main" onContextMenu={openContextMenu}>
+    <main className={`app__main ${liveHere ? "app__main--live" : ""}`} onContextMenu={openContextMenu}>
+      {liveHere && <LiveBackdrop />}
       <CallOverlay />
       {contextAt && (
         <ContextMenu x={contextAt.x} y={contextAt.y} onClose={closeContextMenu}>
@@ -273,6 +279,7 @@ export default function ChatView({
         onOpenSchedule={onOpenSchedule}
         onOpenScheduledList={onOpenScheduledList}
       />
+      {liveHere && <LiveControls />}
     </main>
   );
 }

@@ -26,6 +26,7 @@ const stickerRoutes = require("./routes/stickerRoutes");
 
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
+const { registerLiveHandlers } = require("./lib/live");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 const { runMigrations } = require("./lib/migrations");
 const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
@@ -566,6 +567,7 @@ io.on("connection", (socket) => {
 
   /* Registered last so its own disconnect handler sees the updated presence map. */
   registerCallHandlers(io, socket, onlineUsers);
+  registerLiveHandlers(io, socket, onlineUsers);
 });
 
 /* --------------------- Scheduled message dispatcher --------------------- */

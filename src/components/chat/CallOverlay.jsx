@@ -141,7 +141,7 @@ export default function CallOverlay() {
 }
 
 /** Plays a MediaStream in a muted <video>; re-attaches when the stream or its tracks change. */
-function StreamVideo({ stream, className, mirrored, trackKey, fitWhole }) {
+export function StreamVideo({ stream, className, mirrored, trackKey, fitWhole }) {
   const ref = useRef(null);
   const [whole, setWhole] = useState(false);
   useEffect(() => {

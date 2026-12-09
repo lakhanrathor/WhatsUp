@@ -369,6 +369,21 @@ const paths = {
       <path d="M9 9.5h.01M15 9.5h.01" />
     </>
   ),
+  /* Video chat: a screen with a "live" dot. */
+  live: (
+    <>
+      <rect x="3" y="5" width="18" height="13" rx="3" />
+      <circle cx="12" cy="11.5" r="2.5" />
+      <path d="M8 21h8" />
+    </>
+  ),
+  cameraFlip: (
+    <>
+      <path d="M4 8.5A2.5 2.5 0 0 1 6.5 6H8l1.5-2h5L16 6h1.5A2.5 2.5 0 0 1 20 8.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 4 16.5Z" />
+      <path d="M9 12.5a3 3 0 0 1 5.2-2M15 12.5a3 3 0 0 1-5.2 2" />
+      <path d="M14.5 8.8v1.8h-1.8M9.5 16.2v-1.8h1.8" />
+    </>
+  ),
   keyboard: (
     <>
       <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
