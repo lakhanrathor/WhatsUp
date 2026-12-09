@@ -21,6 +21,12 @@ export function LiveBackdrop() {
   const showing = live.status === "active" && live.theyShare;
   return (
     <div className="live-stage" aria-hidden="true">
+      {/* A blurred, enlarged copy fills the sides when their picture is shown whole. */}
+      <StreamVideo
+        stream={remoteStream}
+        className={`live-stage__fill ${showing ? "" : "live-stage__video--hidden"}`}
+        trackKey={`${live.status}-${live.theyShare}`}
+      />
       <StreamVideo
         stream={remoteStream}
         className={`live-stage__video ${showing ? "" : "live-stage__video--hidden"}`}

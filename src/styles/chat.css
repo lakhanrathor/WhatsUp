@@ -2775,10 +2775,21 @@
 }
 
 .live-stage__video {
+  position: relative; /* above the blurred fill */
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+
+.live-stage__fill {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  filter: blur(28px) brightness(0.7);
+  transform: scale(1.15); /* hides the blur's soft edges */
 }
 
 /* A phone's tall picture on a wide screen (or the reverse): show all of it, as the sender sees it. */
@@ -2958,6 +2969,13 @@
   --bubble-out-text: #ffffff;
   background: #05070d;
   color-scheme: dark;
+}
+
+/* Light mode paints incoming bubbles solid white; while video chat is on they're dark glass like the rest. */
+:root .app__main--live .msg-row--in .bubble:not(.bubble--sticker) {
+  background: var(--bubble-in);
+  border-color: var(--bubble-in-border);
+  box-shadow: 0 8px 20px -12px rgba(0, 0, 0, 0.6);
 }
 
 .app__main--live .bubble:not(.bubble--sticker):not(.bubble--media) {
