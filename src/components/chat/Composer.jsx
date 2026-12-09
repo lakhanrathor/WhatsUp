@@ -15,6 +15,9 @@ import {
   nameForPaste,
 } from "../../lib/attachments";
 
+/** Phone layout: the emoji panel takes the keyboard's place (matches the CSS breakpoint). */
+const pickerDocked = () => window.matchMedia("(max-width: 560px)").matches;
+
 export default function Composer({
   chat,
   userId,
@@ -214,9 +217,27 @@ export default function Composer({
     const caret = start + emoji.length;
     // After React has re-rendered with the new value.
     window.requestAnimationFrame(() => {
-      node.focus();
+      if (!pickerDocked()) node.focus(); // on phones focusing would bring the keyboard back over the picker
       node.setSelectionRange(caret, caret);
     });
+  };
+
+  /** The picker's ⌫: delete the selection, or the whole character (emoji included) before the caret. */
+  const backspace = () => {
+    const node = inputRef.current;
+    const end = node?.selectionEnd ?? text.length;
+    let start = node?.selectionStart ?? end;
+    if (start === end) {
+      if (!start) return;
+      const before = text.slice(0, start);
+      const last = window.Intl?.Segmenter
+        ? [...new Intl.Segmenter().segment(before)].pop().segment
+        : Array.from(before).pop();
+      start -= last.length;
+    }
+    setText(`${text.slice(0, start)}${text.slice(end)}`);
+    notifyTyping();
+    window.requestAnimationFrame(() => node?.setSelectionRange(start, start));
   };
 
   /**
@@ -322,13 +343,6 @@ export default function Composer({
 
   return (
     <div className="composer">
-      <EmojiPicker
-        open={emojiOpen}
-        onClose={() => setEmojiOpen(false)}
-        onPick={insertEmoji}
-        onSendSticker={sendSticker}
-        onSendSaved={sendSavedStickerFromTray}
-      />
 
       {replyTarget && (
         <div className="composer__reply">
@@ -523,15 +537,23 @@ export default function Composer({
           <button
             type="button"
             className={`icon-btn ${emojiOpen ? "icon-btn--active" : ""}`}
+            // Otherwise the picker's tap-outside closes it first, and this click reopens it.
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
             onClick={() => {
               setAttachMenuOpen(false);
+              if (pickerDocked()) {
+                // Phones: the picker swaps places with the keyboard, so the box doesn't move.
+                if (emojiOpen) inputRef.current?.focus();
+                else inputRef.current?.blur();
+              }
               setEmojiOpen((open) => !open);
             }}
-            aria-label="Emoji and stickers"
+            aria-label={emojiOpen && pickerDocked() ? "Show keyboard" : "Emoji and stickers"}
             aria-expanded={emojiOpen}
             title="Emoji & stickers (Ctrl+E)"
           >
-            <Icon name="smile" size={19} />
+            <Icon name={emojiOpen && pickerDocked() ? "keyboard" : "smile"} size={19} />
           </button>
 
           <button
@@ -564,6 +586,16 @@ export default function Composer({
           )}
         </button>
       </div>
+
+      {/* After the bar: on phones it sits below it, where the keyboard was (CSS); elsewhere it floats above. */}
+      <EmojiPicker
+        open={emojiOpen}
+        onClose={() => setEmojiOpen(false)}
+        onPick={insertEmoji}
+        onBackspace={backspace}
+        onSendSticker={sendSticker}
+        onSendSaved={sendSavedStickerFromTray}
+      />
     </div>
   );
 }

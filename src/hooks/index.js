@@ -88,9 +88,20 @@ export function useViewportHeight() {
   useEffect(() => {
     const viewport = window.visualViewport;
 
+    let fullHeight = 0;
+    let width = 0;
     const apply = () => {
       const height = viewport ? viewport.height : window.innerHeight;
       document.documentElement.style.setProperty("--vvh", `${height}px`);
+      // Remember the keyboard's height (--kb-h) so the emoji panel can take its exact place on phones.
+      if (window.innerWidth !== width) {
+        width = window.innerWidth; // rotated: start over
+        fullHeight = 0;
+      }
+      fullHeight = Math.max(fullHeight, height);
+      if (fullHeight - height > 150) {
+        document.documentElement.style.setProperty("--kb-h", `${Math.round(fullHeight - height)}px`);
+      }
     };
 
     apply();

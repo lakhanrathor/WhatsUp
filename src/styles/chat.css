@@ -1475,14 +1475,44 @@
   border-bottom: 1px solid var(--border);
 }
 
-.emoji__seg {
-  flex: 1;
-  min-width: 0;
+/* Composer picker: [close] [emoji | stickers] [backspace] in one slim row. */
+.emoji__head--compact {
+  justify-content: space-between;
+  padding: 6px var(--sp-2);
 }
 
-.emoji__seg .seg__btn {
-  flex: 1;
-  justify-content: center;
+.emoji__head--compact > span {
+  display: block;
+}
+
+.emoji__modes {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: var(--r-full);
+  overflow: hidden;
+}
+
+.emoji__mode {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 32px;
+  color: var(--text-3);
+  transition: background-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+
+.emoji__mode + .emoji__mode {
+  border-left: 1px solid var(--border);
+}
+
+.emoji__mode--active {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.emoji__mode:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: -2px;
 }
 
 .emoji__body {
@@ -1621,17 +1651,18 @@
 }
 
 @media (max-width: 560px) {
-  /* Full-width panel docked on the composer, like a phone keyboard's picker. */
-  .emoji {
-    left: 0;
-    right: 0;
-    bottom: 100%;
+  /* Phones: below the message box, in the keyboard's place and at its height, so the box stays put. */
+  .composer .emoji {
+    position: static;
     max-width: none;
-    height: min(55vh, 400px);
+    height: var(--kb-h, min(42vh, 320px));
+    margin: var(--sp-2) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3));
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     border-left: 0;
     border-right: 0;
-    transform-origin: bottom center;
+    border-bottom: 0;
+    box-shadow: none;
+    animation: none;
   }
 }
 

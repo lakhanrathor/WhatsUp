@@ -369,6 +369,18 @@ const paths = {
       <path d="M9 9.5h.01M15 9.5h.01" />
     </>
   ),
+  keyboard: (
+    <>
+      <rect x="2.5" y="6" width="19" height="12" rx="2.5" />
+      <path d="M6.5 10h.01M9.5 10h.01M12.5 10h.01M15.5 10h.01M17.5 10h.01M8 14h8" />
+    </>
+  ),
+  backspace: (
+    <>
+      <path d="M9 5h10.5A2.5 2.5 0 0 1 22 7.5v9a2.5 2.5 0 0 1-2.5 2.5H9l-6.5-7Z" />
+      <path d="m17 9.5-5 5M12 9.5l5 5" />
+    </>
+  ),
   /* A dog-eared square: the universal "sticker" shape. */
   sticker: (
     <>

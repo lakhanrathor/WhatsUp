@@ -12,9 +12,10 @@ import { CATEGORIES, STICKERS, recentEmoji, rememberEmoji } from "../../lib/emoj
  * bottom that jumps to a category and follows along as you scroll.
  *
  * `onPick` inserts into the draft; `onSendSticker` sends an emoji sticker on its
- * own; `onSendSaved` sends one from the user's own collection.
+ * own; `onSendSaved` sends one from the user's own collection; `onBackspace`
+ * deletes from the draft (on phones the keyboard is hidden while this is open).
  */
-export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSendSaved }) {
+export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSendSaved, onBackspace }) {
   const [mode, setMode] = useState("emoji");
   const [recent, setRecent] = useState(() => recentEmoji());
   const { stickers, saving, addFromFile, remove } = useStickers();
@@ -71,40 +72,53 @@ export default function EmojiPicker({ open, onClose, onPick, onSendSticker, onSe
 
   return (
     <div className="emoji" ref={ref} role="dialog" aria-label="Emoji and stickers">
-      <div className="emoji__head">
-        {/* Picking a reaction (no sticker handlers): emoji only. */}
-        {!onSendSticker ? (
+      {/* Picking a reaction (no sticker handlers): emoji only. */}
+      {!onSendSticker ? (
+        <div className="emoji__head">
           <span className="emoji__title">Add a reaction</span>
-        ) : (
-        <div className="seg emoji__seg">
-          <button
-            type="button"
-            className={`seg__btn ${mode === "emoji" ? "seg__btn--active" : ""}`}
-            onClick={() => setMode("emoji")}
-          >
-            <Icon name="smile" size={14} />
-            Emoji
-          </button>
-          <button
-            type="button"
-            className={`seg__btn ${mode === "stickers" ? "seg__btn--active" : ""}`}
-            onClick={() => setMode("stickers")}
-          >
-            <Icon name="sticker" size={14} />
-            Stickers
+          <button type="button" className="icon-btn icon-btn--sm" onClick={onClose} aria-label="Close emoji picker">
+            <Icon name="close" size={16} />
           </button>
         </div>
-        )}
-
-        <button
-          type="button"
-          className="icon-btn icon-btn--sm"
-          onClick={onClose}
-          aria-label="Close emoji picker"
-        >
-          <Icon name="close" size={16} />
-        </button>
-      </div>
+      ) : (
+        <div className="emoji__head emoji__head--compact">
+          <button type="button" className="icon-btn icon-btn--sm" onClick={onClose} aria-label="Close emoji picker">
+            <Icon name="close" size={18} />
+          </button>
+          <div className="emoji__modes" role="tablist" aria-label="Emoji or stickers">
+            {[
+              ["emoji", "smile", "Emoji"],
+              ["stickers", "sticker", "Stickers"],
+            ].map(([id, icon, label]) => (
+              <button
+                type="button"
+                key={id}
+                role="tab"
+                aria-selected={mode === id}
+                aria-label={label}
+                title={label}
+                className={`emoji__mode ${mode === id ? "emoji__mode--active" : ""}`}
+                onClick={() => setMode(id)}
+              >
+                <Icon name={icon} size={20} />
+              </button>
+            ))}
+          </div>
+          {onBackspace ? (
+            <button
+              type="button"
+              className="icon-btn icon-btn--sm"
+              onClick={onBackspace}
+              aria-label="Delete last character"
+              title="Delete"
+            >
+              <Icon name="backspace" size={20} />
+            </button>
+          ) : (
+            <span className="icon-btn--sm" aria-hidden="true" />
+          )}
+        </div>
+      )}
 
       <div className="emoji__body scroll-y" ref={bodyRef} onScroll={onScroll}>
         {mode === "stickers" ? (
