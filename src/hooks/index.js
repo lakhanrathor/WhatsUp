@@ -99,9 +99,10 @@ export function useViewportHeight() {
         fullHeight = 0;
       }
       fullHeight = Math.max(fullHeight, height);
-      if (fullHeight - height > 150) {
-        document.documentElement.style.setProperty("--kb-h", `${Math.round(fullHeight - height)}px`);
-      }
+      const keyboard = fullHeight - height > 150 ? Math.round(fullHeight - height) : 0; // smaller gaps: browser bars
+      // --kb-open: how much keyboard is on screen right now (the docked emoji panel gives up that much).
+      document.documentElement.style.setProperty("--kb-open", `${keyboard}px`);
+      if (keyboard) document.documentElement.style.setProperty("--kb-h", `${keyboard}px`);
     };
 
     apply();

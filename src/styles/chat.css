@@ -1655,7 +1655,8 @@
   .composer .emoji {
     position: static;
     max-width: none;
-    height: var(--kb-h, min(42vh, 320px));
+    /* Keyboard + panel always add up to the keyboard's height, so switching never moves the box. */
+    height: max(0px, calc(var(--kb-h, min(42vh, 320px)) - var(--kb-open, 0px)));
     margin: var(--sp-2) calc(-1 * var(--sp-2)) calc(-1 * var(--sp-3));
     border-radius: var(--r-lg) var(--r-lg) 0 0;
     border-left: 0;

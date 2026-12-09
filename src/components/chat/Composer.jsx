@@ -222,6 +222,29 @@ export default function Composer({
     });
   };
 
+  /**
+   * Phones, emoji panel → keyboard. The panel stays until the keyboard is up (it
+   * shrinks by the keyboard's height meanwhile, in CSS); closing it at once let
+   * the rising keyboard cover the message box for a moment.
+   */
+  const showKeyboard = () => {
+    inputRef.current?.focus();
+    const started = Date.now();
+    const waitForKeyboard = () => {
+      const open = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--kb-open")) || 0;
+      if (open > 0 || Date.now() - started > 1000) setEmojiOpen(false); // 1s: no on-screen keyboard came
+      else window.requestAnimationFrame(waitForKeyboard);
+    };
+    window.requestAnimationFrame(waitForKeyboard);
+  };
+
+  /** Tapping the text box while the docked panel is open: hand over to the keyboard smoothly. */
+  const tapInput = (event) => {
+    if (!emojiOpen || !pickerDocked()) return;
+    event.stopPropagation(); // not the picker's tap-outside, which would close it at once
+    showKeyboard();
+  };
+
   /** The picker's ⌫: delete the selection, or the whole character (emoji included) before the caret. */
   const backspace = () => {
     const node = inputRef.current;
@@ -530,6 +553,8 @@ export default function Composer({
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
           onBlur={notifyStopTyping}
+          onMouseDown={tapInput}
+          onTouchStart={tapInput}
           aria-label="Message"
         />
 
@@ -544,8 +569,8 @@ export default function Composer({
               setAttachMenuOpen(false);
               if (pickerDocked()) {
                 // Phones: the picker swaps places with the keyboard, so the box doesn't move.
-                if (emojiOpen) inputRef.current?.focus();
-                else inputRef.current?.blur();
+                if (emojiOpen) return showKeyboard();
+                inputRef.current?.blur();
               }
               setEmojiOpen((open) => !open);
             }}
