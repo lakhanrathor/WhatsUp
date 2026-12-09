@@ -55,7 +55,8 @@ const SEND_WINDOW_MS = 60 * 60 * 1000; // window the send cap applies over
 const MAX_SENDS_PER_WINDOW = 5;
 const MAX_ATTEMPTS = 5; // wrong guesses before the code dies
 const SIGNUP_TOKEN_TTL = "20m"; // time to finish signing up after verifying
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+// One plain address: no list separators, brackets, quotes or comments for a mail library to reinterpret.
+const EMAIL_RE = /^[^\s@,;<>"()[\]\\]+@[^\s@,;<>"()[\]\\]+\.[^\s@,;<>"()[\]\\]{2,}$/;
 
 const normalizeEmail = (value) => String(value || "").trim().toLowerCase();
 
