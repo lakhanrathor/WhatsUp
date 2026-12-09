@@ -312,7 +312,8 @@ export default function Composer({
 
     // sendMessage clears the shared draft (and the staged file) on success.
     const ok = await sendMessage(text);
-    if (ok) inputRef.current?.focus();
+    // Sent from the docked emoji panel: stay in the panel rather than raising the keyboard over it.
+    if (ok && !(emojiOpen && pickerDocked())) inputRef.current?.focus();
   };
 
   const handleKeyDown = (event) => {
@@ -495,6 +496,9 @@ export default function Composer({
           <button
             type="button"
             className={`icon-btn ${pendingAttachment ? "icon-btn--active" : ""}`}
+            // Same as send: don't let the emoji panel's tap-outside move this button from under the finger.
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
             onClick={() => {
               setEmojiOpen(false);
               setAttachMenuOpen((open) => !open);
@@ -584,7 +588,12 @@ export default function Composer({
           <button
             type="button"
             className={`icon-btn ${hasScheduled || scheduleDraft ? "icon-btn--active" : ""}`}
-            onClick={openSchedule}
+            onMouseDown={(event) => event.stopPropagation()}
+            onTouchStart={(event) => event.stopPropagation()}
+            onClick={() => {
+              setEmojiOpen(false);
+              openSchedule();
+            }}
             aria-label={hasScheduled ? "View scheduled messages" : "Schedule this message"}
             title={hasScheduled ? "Scheduled messages" : "Schedule message"}
           >
@@ -598,7 +607,13 @@ export default function Composer({
           /* Don't take focus from the text box: on phones that closes the
              keyboard on every send and reopens it after, which looks like lag. */
           onPointerDown={(event) => event.preventDefault()}
-          onMouseDown={(event) => event.preventDefault()}
+          onMouseDown={(event) => {
+            event.preventDefault();
+            event.stopPropagation(); // not the emoji panel's tap-outside (see onTouchStart)
+          }}
+          /* With the emoji panel open on a phone, its tap-outside closed it on touch;
+             the message box then dropped down and the tap missed this button. */
+          onTouchStart={(event) => event.stopPropagation()}
           onClick={submit}
           disabled={(!text.trim() && !pendingAttachment) || sending}
           aria-label={scheduleDraft?.when ? "Schedule message" : "Send message"}
