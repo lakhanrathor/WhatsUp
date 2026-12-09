@@ -1,6 +1,6 @@
 import { LiveBackdrop, LiveControls } from "./LiveStage";
 import { useLive } from "../../context/LiveContext";
-import { useCallback, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import CallOverlay from "./CallOverlay";
 import ChatHeader from "./ChatHeader";
 import Composer from "./Composer";
@@ -14,6 +14,9 @@ import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { chatDisplayName } from "../../lib/chat";
 import { encryptionStatusFor } from "../../lib/messageCrypto";
+
+/** How long messages stay back after you touch or scroll them during video chat. */
+const PEEK_MS = 5000;
 
 const HIGHLIGHTS = [
   { icon: "eyeOff", label: "Selective visibility" },
@@ -110,6 +113,18 @@ export default function ChatView({
   /** Where the right-click menu is open, or null. */
   const [contextAt, setContextAt] = useState(null);
 
+  /* In video chat messages fade a few seconds after they appear; touching or
+     scrolling the messages brings them all back for a few seconds ("peek"). */
+  const [peek, setPeek] = useState(false);
+  const peekTimer = useRef(null);
+  const peekMessages = (event) => {
+    if (!event.target.closest?.(".msg-list")) return;
+    setPeek(true);
+    window.clearTimeout(peekTimer.current);
+    peekTimer.current = window.setTimeout(() => setPeek(false), PEEK_MS);
+  };
+  useEffect(() => () => window.clearTimeout(peekTimer.current), []);
+
   /**
    * Right-click inside the conversation offers to close it.
    *
@@ -167,7 +182,14 @@ export default function ChatView({
   const liveHere = live && live.status !== "incoming" && activeChat && live.chatId === String(activeChat._id);
 
   return (
-    <main className={`app__main ${liveHere ? "app__main--live" : ""}`} onContextMenu={openContextMenu}>
+    <main
+      className={`app__main ${liveHere ? "app__main--live" : ""} ${liveHere && peek ? "app__main--peek" : ""}`}
+      onContextMenu={openContextMenu}
+      // User gestures only: the list also scrolls by itself for each new message.
+      onPointerDownCapture={liveHere ? peekMessages : undefined}
+      onWheelCapture={liveHere ? peekMessages : undefined}
+      onTouchMoveCapture={liveHere ? peekMessages : undefined}
+    >
       {liveHere && <LiveBackdrop />}
       <CallOverlay />
       {contextAt && (

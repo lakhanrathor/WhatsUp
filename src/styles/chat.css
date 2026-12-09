@@ -3007,6 +3007,28 @@
   border-top-right-radius: 6px;
 }
 
+/* Each message shows for a few seconds, then fades so the video is clear. */
+.app__main--live .msg-list > [data-message-id] {
+  animation: live-msg-fade 6s ease-in forwards;
+}
+
+/* Touching or scrolling the messages brings them all back; removing this restarts the fade. */
+.app__main--live.app__main--peek .msg-list > [data-message-id] {
+  animation: none;
+}
+
+@keyframes live-msg-fade {
+  0%,
+  75% {
+    opacity: 1;
+    visibility: visible;
+  }
+  100% {
+    opacity: 0;
+    visibility: hidden;
+  }
+}
+
 /* Times, ticks and small labels never vanish against a bright picture. */
 .app__main--live .bubble__meta,
 .app__main--live .typing,
