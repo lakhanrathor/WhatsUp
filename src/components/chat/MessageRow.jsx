@@ -274,7 +274,8 @@ function MessageRow({
         if (selectionMode) onToggleSelect();
       }}
     >
-      {!isMine && (
+      {/* Room for the sender's photo, only in groups: a 1:1 chat starts at the edge like your side does. */}
+      {!isMine && chat?.type === "group" && (
         <span className="msg-row__avatar-slot">
           {isGroupStart && chat?.type === "group" && (
             /* While selecting, the tap belongs to the row — let it bubble. */
