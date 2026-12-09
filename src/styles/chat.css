@@ -453,6 +453,64 @@
   white-space: pre-wrap;
 }
 
+.bubble__link {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere; /* long links wrap instead of widening the bubble */
+}
+
+/* "#Name" tags in groups; stronger when it's you. */
+.bubble__tag {
+  font-weight: 650;
+  color: var(--brand-500);
+}
+
+.msg-row--out .bubble__tag {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.bubble__tag--me {
+  padding: 0 4px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--brand-500) 22%, transparent);
+}
+
+/* The "#" suggestions, just above the message box. */
+.tag-picker {
+  position: absolute;
+  left: var(--sp-4);
+  right: var(--sp-4);
+  bottom: calc(100% - var(--sp-2));
+  max-width: 360px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg, 14px);
+  background: var(--surface);
+  box-shadow: 0 12px 32px -12px rgba(0, 0, 0, 0.45);
+}
+
+.tag-picker__item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  width: 100%;
+  padding: 6px 8px;
+  border-radius: 10px;
+  color: var(--text);
+  font-size: var(--text-sm);
+  text-align: left;
+}
+
+.tag-picker__item:hover,
+.tag-picker__item--active {
+  background: var(--surface-hover);
+}
+
 /* ---- quoted message (reply) ------------------------------------------- */
 .bubble__quote {
   display: flex;

@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import Icon from "../ui/Icon";
+import Avatar from "../ui/Avatar";
+import { tagCandidates, tagQuery } from "../../lib/tags";
 import Menu, { MenuItem, MenuLabel } from "../ui/Menu";
 import EmojiPicker from "./EmojiPicker";
 import { useChat } from "../../context/ChatContext";
@@ -54,6 +56,9 @@ export default function Composer({
   const [accept, setAccept] = useState(ACCEPT_ANY);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
   const [emojiOpen, setEmojiOpen] = useState(false);
+  /** "#…" being typed in a group: { query, start }, and which suggestion is highlighted. */
+  const [tag, setTag] = useState(null);
+  const [tagIndex, setTagIndex] = useState(0);
 
   const permission = sendPermission(chat, userId);
   const hasScheduled = scheduledMessages.length > 0;
@@ -181,8 +186,31 @@ export default function Composer({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [permission.allowed, attachFile, toast]);
 
+  /* Tagging: the members to suggest for the "#…" before the caret (groups only, not yourself). */
+  const tagMembers = isGroup ? (chat?.members || []).filter((m) => m?.username && !sameId(m, userId)) : [];
+  const tagList = tag ? tagCandidates(tagMembers, tag.query) : [];
+  const updateTag = (node) => {
+    const found = isGroup && node.selectionStart === node.selectionEnd ? tagQuery(node.value, node.selectionStart) : null;
+    setTag(found);
+    if (found?.query !== tag?.query) setTagIndex(0);
+  };
+  const pickTag = (member) => {
+    const node = inputRef.current;
+    if (!node || !tag) return;
+    const caret = node.selectionStart ?? text.length;
+    const inserted = `#${member.username} `;
+    setText(`${text.slice(0, tag.start)}${inserted}${text.slice(caret)}`);
+    setTag(null);
+    const at = tag.start + inserted.length;
+    window.requestAnimationFrame(() => {
+      node.focus();
+      node.setSelectionRange(at, at);
+    });
+  };
+
   const handleChange = (event) => {
     setText(event.target.value);
+    updateTag(event.target);
 
     if (event.target.value.trim()) {
       notifyTyping();
@@ -317,6 +345,24 @@ export default function Composer({
   };
 
   const handleKeyDown = (event) => {
+    if (tagList.length) {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        const step = event.key === "ArrowDown" ? 1 : -1;
+        setTagIndex((i) => (i + step + tagList.length) % tagList.length);
+        return;
+      }
+      if ((event.key === "Enter" && !event.shiftKey) || event.key === "Tab") {
+        event.preventDefault();
+        pickTag(tagList[Math.min(tagIndex, tagList.length - 1)]);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.stopPropagation(); // close the list, not the chat
+        setTag(null);
+        return;
+      }
+    }
     if (event.key === "Enter" && !event.shiftKey) {
       event.preventDefault();
       submit();
@@ -367,6 +413,29 @@ export default function Composer({
 
   return (
     <div className="composer">
+      {tagList.length > 0 && (
+        <div className="tag-picker" role="listbox" aria-label="Tag someone">
+          {tagList.map((member, index) => (
+            <button
+              key={String(member._id)}
+              type="button"
+              role="option"
+              aria-selected={index === tagIndex}
+              className={`tag-picker__item ${index === tagIndex ? "tag-picker__item--active" : ""}`}
+              // Keep the keyboard up and the box focused; not the emoji panel's tap-outside either.
+              onMouseDown={(event) => {
+                event.preventDefault();
+                event.stopPropagation();
+              }}
+              onTouchStart={(event) => event.stopPropagation()}
+              onClick={() => pickTag(member)}
+            >
+              <Avatar name={member.username} src={member.profilePic} seed={String(member._id)} size={30} />
+              <span className="truncate">{member.username}</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {replyTarget && (
         <div className="composer__reply">
@@ -555,6 +624,7 @@ export default function Composer({
           }
           onChange={handleChange}
           onKeyDown={handleKeyDown}
+          onSelect={(event) => updateTag(event.target)}
           onPaste={handlePaste}
           onBlur={notifyStopTyping}
           onMouseDown={tapInput}

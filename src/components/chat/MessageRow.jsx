@@ -1,4 +1,4 @@
-import { memo, useCallback, useRef, useState } from "react";
+import { memo, useCallback, useMemo, useRef, useState } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import MessageReactions from "./MessageReactions";
@@ -11,6 +11,8 @@ import { formatClock, id, sameId, senderColor } from "../../lib/format";
 import { chatPartner, isRestricted, restrictionLabel } from "../../lib/chat";
 import { callSummary } from "../../lib/callHistory";
 import { useCall } from "../../context/CallContext";
+import { isNativeApp } from "../../lib/google";
+import { tagPattern } from "../../lib/tags";
 
 const LONG_PRESS_MS = 480;
 
@@ -57,6 +59,62 @@ export function Ticks({ status }) {
   );
 }
 
+
+/* Web addresses in a message: http(s) only, so a message can never carry a javascript: link. */
+const URL_PATTERN = /(https?:\/\/[^\s<>"]+|www\.[^\s<>"]+)/gi;
+const TRAILING = /[.,!?;:'")\]]+$/; // "see example.com." — the full stop isn't part of the link
+
+function LinkedText({ text, selectionMode }) {
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(URL_PATTERN)) {
+    const url = match[0].replace(TRAILING, "");
+    if (match.index > last) parts.push(text.slice(last, match.index));
+    parts.push(
+      <a
+        key={match.index}
+        className="bubble__link"
+        href={url.startsWith("www.") ? `https://${url}` : url}
+        // The app can't open new tabs: same-window links are handed to YouTube, the browser, etc.
+        target={isNativeApp() ? undefined : "_blank"}
+        rel="noopener noreferrer"
+        onClick={(event) => {
+          if (selectionMode) event.preventDefault(); // the tap selects the message instead
+          else event.stopPropagation();
+        }}
+      >
+        {url}
+      </a>
+    );
+    last = match.index + url.length;
+  }
+  if (!parts.length) return text;
+  parts.push(text.slice(last));
+  return parts;
+}
+
+/** Message text: "#Name" tags (groups) highlighted, the rest with clickable links. */
+function MessageText({ text, selectionMode, tagRe, myName }) {
+  if (!tagRe) return <LinkedText text={text} selectionMode={selectionMode} />;
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(tagRe)) {
+    if (match.index > last) {
+      parts.push(<LinkedText key={`t${last}`} text={text.slice(last, match.index)} selectionMode={selectionMode} />);
+    }
+    const isMe = myName && match[1].toLowerCase() === myName.toLowerCase();
+    parts.push(
+      <span key={`g${match.index}`} className={`bubble__tag ${isMe ? "bubble__tag--me" : ""}`}>
+        {match[0]}
+      </span>
+    );
+    last = match.index + match[0].length;
+  }
+  if (!parts.length) return <LinkedText text={text} selectionMode={selectionMode} />;
+  parts.push(<LinkedText key={`t${last}`} text={text.slice(last)} selectionMode={selectionMode} />);
+  return parts;
+}
+
 /**
  * Memoised: the list passes the parent's stable handlers and each row binds its
  * own message, so selecting one message re-renders that row, not the whole chat.
@@ -97,6 +155,11 @@ function MessageRow({
   /* Opened by the hover button on a computer; holding a message opens it too (`reacting`). */
   const [barOpen, setBarOpen] = useState(false);
   const closeBar = useCallback(() => setBarOpen(false), []);
+
+  /* "#Name" tags: only the group's member names count. */
+  const members = chat?.type === "group" ? chat.members : null;
+  const tagRe = useMemo(() => (members ? tagPattern(members.map((m) => m?.username)) : null), [members]);
+  const myName = members?.find((m) => sameId(m, userId))?.username;
 
   const timerRef = useRef(null);
   const longPressedRef = useRef(false);
@@ -401,7 +464,7 @@ function MessageRow({
               {/* A picture sent without a caption has no text to render. */}
               {message.text ? (
                 <span className={`bubble__text ${asSticker ? "bubble__text--sticker" : ""}`}>
-                  {message.text}
+                  <MessageText text={message.text} selectionMode={selectionMode} tagRe={tagRe} myName={myName} />
                 </span>
               ) : null}
             </>
