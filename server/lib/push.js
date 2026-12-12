@@ -194,6 +194,21 @@ function pushReaction(recipientId, { chat, reactorName, thread }) {
   });
 }
 
+/**
+ * "Seen" for a message its sender asked about (the bell). No message text: the
+ * server never has it. No messageId either, or the app would count it delivered.
+ */
+function pushSeen(senderId, { chat, readerName }) {
+  const group = chat?.type === "group";
+  return pushToUsers([senderId], {
+    title: group ? chat.name || "Group" : readerName,
+    body: group ? "Everyone has seen your message" : "Saw your message",
+    data: { type: "message", chatId: chat._id },
+    channel: "messages",
+    tag: `seen:${chat._id}`, // its own tag, so it doesn't replace that chat's message notification
+  });
+}
+
 const FCM_BATCH = 500; // sendEachForMulticast's limit
 
 /**
@@ -279,4 +294,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushMessage, pushThreadMessage, pushReaction, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };
+module.exports = { pushMessage, pushThreadMessage, pushReaction, pushSeen, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };

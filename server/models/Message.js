@@ -71,6 +71,15 @@ status:{
 },
 
 /**
+ * The sender asked to be notified when this is seen ("read" for everyone).
+ * Private to the sender: never selected, so it's never sent to anyone.
+ */
+seenWatch:{
+    type:Boolean,
+    select:false
+},
+
+/**
  * Who has received / read it. `status` only advances once everyone in the
  * message's audience (sender excluded) is listed, so group ticks mean "all".
  */

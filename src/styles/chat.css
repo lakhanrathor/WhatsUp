@@ -460,6 +460,13 @@
   overflow-wrap: anywhere; /* long links wrap instead of widening the bubble */
 }
 
+/* The bell on your own message: you'll be told when it's seen. Only on your device. */
+.bubble__watch {
+  display: inline-flex;
+  margin-right: 2px;
+  opacity: 0.9;
+}
+
 /* "#Name" tags in groups; stronger when it's you. */
 .bubble__tag {
   font-weight: 650;

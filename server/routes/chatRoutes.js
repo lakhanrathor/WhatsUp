@@ -436,6 +436,26 @@ router.post("/delivered", async (req, res) => {
  * encrypted; envelopes for anyone who can't see the message are dropped, so a
  * reaction never reaches further than the message it's on.
  */
+/**
+ * The bell: notify me once when my message is seen. Only its sender can set it,
+ * and it's never sent to anyone, so the other person can't tell.
+ */
+router.post("/seen-watch", async (req, res) => {
+  try {
+    const { messageId, on } = req.body || {};
+    if (!mongoose.isValidObjectId(messageId)) return res.status(400).json({ message: "messageId is required." });
+    const message = await Message.findById(messageId).select("senderId status").lean();
+    if (!message || idOf(message.senderId) !== req.userId) {
+      return res.status(404).json({ message: "Message not found" });
+    }
+    if (on && message.status === "read") return res.status(409).json({ message: "Already seen." });
+    await Message.updateOne({ _id: message._id }, on ? { $set: { seenWatch: true } } : { $unset: { seenWatch: 1 } });
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 router.post("/react", async (req, res) => {
   try {
     const userId = req.userId;

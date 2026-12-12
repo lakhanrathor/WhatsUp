@@ -13,6 +13,8 @@ import { callSummary } from "../../lib/callHistory";
 import { useCall } from "../../context/CallContext";
 import { isNativeApp } from "../../lib/google";
 import { tagPattern } from "../../lib/tags";
+import { canWatch, useSeenWatch } from "../../lib/seenWatch";
+import { useToast } from "../../context/ToastContext";
 
 const LONG_PRESS_MS = 480;
 
@@ -155,6 +157,19 @@ function MessageRow({
   /* Opened by the hover button on a computer; holding a message opens it too (`reacting`). */
   const [barOpen, setBarOpen] = useState(false);
   const closeBar = useCallback(() => setBarOpen(false), []);
+
+  /* The bell (notify me when seen): yours to see only, kept on this device. */
+  const seenWatch = useSeenWatch();
+  const toast = useToast();
+  const watching = seenWatch.isWatching(message);
+  const toggleWatch = async () => {
+    try {
+      const on = await seenWatch.toggle(message);
+      if (on) toast.info(chat?.type === "group" ? "We'll tell you when everyone has seen it" : "We'll tell you when they see it", "Only you can see the bell.");
+    } catch (error) {
+      toast.error("Couldn't set that", error.message);
+    }
+  };
 
   /* "#Name" tags: only the group's member names count. */
   const members = chat?.type === "group" ? chat.members : null;
@@ -472,6 +487,11 @@ function MessageRow({
 
           <span className="bubble__meta">
             {formatClock(message.createdAt)}
+            {watching && (
+              <span className="bubble__watch" title="You'll be notified when this is seen (only you see this)">
+                <Icon name="bell" size={12} strokeWidth={2.4} />
+              </span>
+            )}
             {isMine && !isCall && <Ticks status={message.status} />}
           </span>
 
@@ -573,6 +593,20 @@ function MessageRow({
             >
               <Icon name="forward" size={15} />
             </button>
+            {canWatch(message, userId) && (
+              <button
+                type="button"
+                className={`icon-btn icon-btn--sm ${watching ? "icon-btn--active" : ""}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggleWatch();
+                }}
+                aria-label={watching ? "Stop notifying me when seen" : "Notify me when seen"}
+                title={watching ? "Stop notifying me" : "Notify me when seen"}
+              >
+                <Icon name="bell" size={15} />
+              </button>
+            )}
             {collectable && (
               <button
                 type="button"

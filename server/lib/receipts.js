@@ -2,7 +2,9 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const Thread = require("../models/Thread");
 const ThreadMessage = require("../models/ThreadMessage");
+const User = require("../models/User");
 const { audienceFor, idOf, userRoom } = require("./realtime");
+const { pushSeen } = require("./push");
 
 /**
  * Delivered / read receipts, WhatsApp-style: a message is "delivered" once every
@@ -18,7 +20,7 @@ const KINDS = {
   chat: {
     Model: Message,
     key: "chatId",
-    loadContainer: (id) => Chat.findById(id).select("type members activeMembers removedMembers").lean(),
+    loadContainer: (id) => Chat.findById(id).select("type name members activeMembers removedMembers").lean(),
     audience: (chat, message) => audienceFor(chat, message),
     room: (id) => String(id),
     events: { delivered: "message-delivered", read: "message-read" },
@@ -107,6 +109,8 @@ async function read(kindName, io, { containerId, userId }) {
     });
   }
 
+  if (kindName === "chat" && fullyRead.length) await notifySeen(container, fullyRead, userId);
+
   for (const message of fullyDelivered) {
     // eslint-disable-next-line no-await-in-loop
     const flipped = await kind.Model.updateOne(
@@ -119,6 +123,25 @@ async function read(kindName, io, { containerId, userId }) {
         messageId: String(message._id),
       });
     }
+  }
+}
+
+/** The bell: tell each sender who asked, once. Never throws into the read receipt. */
+async function notifySeen(chat, messages, readerId) {
+  try {
+    const watched = await Message.find({ _id: { $in: messages.map((m) => m._id) }, seenWatch: true })
+      .select("_id senderId")
+      .lean();
+    if (!watched.length) return;
+    const reader = await User.findById(readerId).select("username").lean();
+    for (const message of watched) {
+      // Conditional, so two read events arriving together notify once.
+      // eslint-disable-next-line no-await-in-loop
+      const cleared = await Message.updateOne({ _id: message._id, seenWatch: true }, { $unset: { seenWatch: 1 } });
+      if (cleared.modifiedCount) pushSeen(idOf(message.senderId), { chat, readerName: reader?.username || "Someone" });
+    }
+  } catch (error) {
+    console.warn("seen notification failed:", error.message);
   }
 }
 

@@ -8,6 +8,7 @@ import { useDialog } from "../../context/DialogContext";
 import { canEncryptChat } from "../../lib/messageCrypto";
 import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoViewerContext";
 import { useLive } from "../../context/LiveContext";
+import { canWatch, useSeenWatch } from "../../lib/seenWatch";
 import { useCall } from "../../context/CallContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
@@ -199,6 +200,24 @@ export default function ChatHeader({
     if (ok) await hideChats([chat._id]);
   };
 
+  /* The bell, for one selected message of yours not seen yet (the phone's way in). */
+  const seenWatch = useSeenWatch();
+  const watchable = selectionCount === 1 ? messages.find((m) => id(m) === selectedMessageIds[0]) : null;
+  const canBell = canWatch(watchable, userId);
+  const bellOn = canBell && seenWatch.isWatching(watchable);
+  const toggleBell = async () => {
+    try {
+      const on = await seenWatch.toggle(watchable);
+      clearMessageSelection();
+      toast.info(
+        on ? (isGroup ? "We'll tell you when everyone has seen it" : "We'll tell you when they see it") : "Notification off",
+        on ? "Only you can see the bell." : undefined
+      );
+    } catch (error) {
+      toast.error("Couldn't set that", error.message);
+    }
+  };
+
   if (selectionCount > 0) {
     return (
       <header className="panel-head">
@@ -217,6 +236,17 @@ export default function ChatHeader({
           <span className="panel-head__sub">Tap more messages to add them</span>
         </div>
         <div className="panel-head__actions">
+          {canBell && (
+            <button
+              type="button"
+              className={`icon-btn ${bellOn ? "icon-btn--active" : ""}`}
+              onClick={toggleBell}
+              aria-label={bellOn ? "Stop notifying me when seen" : "Notify me when seen"}
+              title={bellOn ? "Stop notifying me" : "Notify me when seen"}
+            >
+              <Icon name="bell" size={18} />
+            </button>
+          )}
           <button
             type="button"
             className="icon-btn"
