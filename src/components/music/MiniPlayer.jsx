@@ -125,11 +125,13 @@ function useMusicSync({ song, share, together, control, nameOf }) {
       socket.emit("music:now", null);
       return;
     }
-    const state = player?.getPlayerState?.();
+    // Until the player has this song loaded its position would read 0 and pull listeners back.
+    if (!player || control.current.loadedId !== song.id) return;
+    const state = player.getPlayerState?.();
     socket.emit("music:now", {
       id: song.id,
       title: song.title,
-      pos: player?.getCurrentTime?.() || 0,
+      pos: player.getCurrentTime?.() || 0,
       playing: state !== PAUSED && state !== ENDED,
     });
   }, [socket, connected, share, song, control]);
@@ -160,6 +162,13 @@ function useMusicSync({ song, share, together, control, nameOf }) {
     if (!want.playing && state === PLAYING) player.pauseVideo();
   }, [control]);
   control.current.apply = apply;
+
+  // Phones don't always report a pause or play from the player, so check ourselves too.
+  useEffect(() => {
+    if (!together) return undefined;
+    const timer = setInterval(apply, 2000);
+    return () => clearInterval(timer);
+  }, [together, apply]);
 
   useEffect(() => {
     if (!socket) return undefined;
@@ -236,7 +245,7 @@ export default function MiniPlayer({ onShare }) {
 
   const onPlayerState = useCallback((state) => {
     if (control.current.together) control.current.apply?.();
-    else if (state !== "ready") control.current.report?.(); // play/pause/seek: tell listeners now
+    else control.current.report?.(); // loaded, play, pause, seek: tell listeners now
   }, []);
 
   const ref = useRef(null);

@@ -6,7 +6,7 @@ import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoVie
 import { attachmentLabel } from "../../lib/attachments";
 import { callPreview } from "../../lib/callHistory";
 import { listTimestamp, sameId } from "../../lib/format";
-import { useFriendSong } from "../../lib/music";
+import { followSong, setTogether, useFriendSong, useTogether } from "../../lib/music";
 import {
   chatAvatarSeed,
   chatAvatarSrc,
@@ -107,12 +107,27 @@ export default function ChatListItem({
 
   // "Listening to …" wins while it lasts: it's live, and the chat has a Join button.
   const theirSong = useFriendSong(isGroup ? null : partner?._id);
+  const together = useTogether();
+  const listeningHere = Boolean(theirSong) && together === String(partner?._id);
+  const showJoin = Boolean(theirSong) && !selectionMode;
+
+  const toggleTogether = () => {
+    if (listeningHere) {
+      setTogether(null);
+      return;
+    }
+    followSong({ ...theirSong, channel: "" }); // starts in this tap, so the browser allows sound
+    setTogether(partner._id);
+  };
 
   return (
+    // A wrapper so Join can be its own button: buttons can't sit inside the row's button.
+    <div className="chat-item-wrap">
     <button
       type="button"
       className={[
         "chat-item",
+        showJoin ? "chat-item--has-join" : "",
         active && !selectionMode ? "chat-item--active" : "",
         selected ? "chat-item--selected" : "",
         unread > 0 ? "chat-item--unread" : "",
@@ -192,5 +207,19 @@ export default function ChatListItem({
         </span>
       </span>
     </button>
+    {showJoin && (
+      <button
+        type="button"
+        className={`chat-item__join ${listeningHere ? "chat-item__join--on" : ""}`}
+        onClick={toggleTogether}
+        aria-pressed={listeningHere}
+        aria-label={listeningHere ? `Stop listening together with ${name}` : `Listen together with ${name}`}
+        title={listeningHere ? "Listening together. Tap to stop" : "Listen together"}
+      >
+        <Icon name={listeningHere ? "users" : "music"} size={13} />
+        {listeningHere ? "Together" : "Join"}
+      </button>
+    )}
+    </div>
   );
 }
