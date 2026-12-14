@@ -23,10 +23,12 @@ const chatRoutes = require("./routes/chatRoutes");
 const threadRoutes = require("./routes/threadRoutes");
 const scheduledMessageRoutes = require("./routes/scheduledMessageRoutes");
 const stickerRoutes = require("./routes/stickerRoutes");
+const musicRoutes = require("./routes/musicRoutes");
 
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
 const { registerLiveHandlers } = require("./lib/live");
+const { registerMusicHandlers } = require("./lib/music");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 const { runMigrations } = require("./lib/migrations");
 const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
@@ -116,6 +118,7 @@ app.use("/api/chat", chatRoutes);
 app.use("/api/thread", threadRoutes);
 app.use("/api/scheduled", scheduledMessageRoutes);
 app.use("/api/stickers", stickerRoutes);
+app.use("/api/music", musicRoutes);
 
 /**
  * Newest Android app release, for the in-app "Update available" prompt.
@@ -568,6 +571,7 @@ io.on("connection", (socket) => {
   /* Registered last so its own disconnect handler sees the updated presence map. */
   registerCallHandlers(io, socket, onlineUsers);
   registerLiveHandlers(io, socket, onlineUsers);
+  registerMusicHandlers(io, socket, onlineUsers);
 });
 
 /* --------------------- Scheduled message dispatcher --------------------- */

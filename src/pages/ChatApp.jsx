@@ -5,6 +5,7 @@ import Sidebar from "../components/sidebar/Sidebar";
 import ChatView from "../components/chat/ChatView";
 import ThreadPanel from "../components/thread/ThreadPanel";
 import LiveRequest from "../components/chat/LiveRequest";
+import MiniPlayer from "../components/music/MiniPlayer";
 import AudienceModal from "../components/modals/AudienceModal";
 import EncryptionInfoModal from "../components/modals/EncryptionInfoModal";
 import ForwardModal from "../components/modals/ForwardModal";
@@ -25,6 +26,7 @@ import { startPush } from "../lib/push";
 import { onCallAction, setCallAuth } from "../lib/callActions";
 import { checkForAppUpdate } from "../lib/appUpdate";
 import { useDialog } from "../context/DialogContext";
+import { songText } from "../lib/music";
 
 export default function ChatApp() {
   const { user } = useAuth();
@@ -126,6 +128,8 @@ export default function ChatApp() {
   const [pickerMode, setPickerMode] = useState("add");
   /** Messages queued for the forward picker. */
   const [forwarding, setForwarding] = useState([]);
+  /** A song's message text, when the forward picker is sharing a song instead. */
+  const [sharing, setSharing] = useState(null);
 
   const chatOpen = Boolean(activeChatId || draftPartner);
   const pushedHistoryRef = useRef(false);
@@ -194,6 +198,12 @@ export default function ChatApp() {
 
   const openForward = useCallback((messageIds) => {
     setForwarding(messageIds.map(String));
+    setSharing(null);
+    setModal("forward");
+  }, []);
+
+  const shareSong = useCallback((song) => {
+    setSharing(songText(song));
     setModal("forward");
   }, []);
 
@@ -235,6 +245,7 @@ export default function ChatApp() {
         onNewChat={() => setModal("newChat")}
         onNewGroup={() => setModal("newGroup")}
         onOpenSettings={() => setModal("settings")}
+        onShareSong={shareSong}
       />
 
       <ChatView
@@ -298,7 +309,10 @@ export default function ChatApp() {
         open={modal === "forward"}
         onClose={closeModal}
         messageIds={forwarding}
+        shareText={sharing}
       />
+
+      <MiniPlayer onShare={shareSong} />
 
       {/* "X wants to turn on video chat", wherever you are in the app. */}
       <LiveRequest />

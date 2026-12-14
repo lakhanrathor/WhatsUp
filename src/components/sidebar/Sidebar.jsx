@@ -2,6 +2,8 @@ import { useMemo, useState } from "react";
 import ChatListItem from "./ChatListItem";
 import ProfileRow from "./ProfileRow";
 import Icon from "../ui/Icon";
+import MusicResults from "../music/MusicResults";
+import { searchSongs } from "../../lib/music";
 import { useAuth } from "../../context/AuthContext";
 import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
@@ -21,7 +23,7 @@ function ChatSkeleton() {
   );
 }
 
-export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
+export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShareSong }) {
   const { user } = useAuth();
   const { isOnline } = useSocket();
   const dialog = useDialog();
@@ -37,7 +39,26 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
   } = useChat();
 
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState("all"); // all | unread | groups
+  const [filter, setFilter] = useState("all"); // all | unread | groups | music
+  const [music, setMusic] = useState({ status: "idle", songs: [], error: "", searched: "" });
+  const musicMode = filter === "music";
+
+  /* Only on Enter, never per keystroke: the free quota is about 100 searches a day. */
+  const findSongs = async (text) => {
+    const q = text.trim();
+    if (!q) return;
+    setMusic((m) => ({ ...m, status: "loading" }));
+    try {
+      setMusic({ status: "done", songs: await searchSongs(q), error: "", searched: q });
+    } catch (error) {
+      setMusic({ status: "error", songs: [], error: error.message, searched: q });
+    }
+  };
+
+  const openMusic = () => {
+    setFilter("music");
+    findSongs(query);
+  };
 
   const selectionMode = selectedChatIds.length > 0;
 
@@ -90,17 +111,24 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
       <ProfileRow onOpenSettings={onOpenSettings} />
 
       <div className="side-tools">
-        <div className="input-wrap">
+        <form
+          className="input-wrap"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (musicMode) findSongs(query);
+          }}
+        >
           <span className="input-wrap__icon">
-            <Icon name="search" size={16} />
+            <Icon name={musicMode ? "music" : "search"} size={16} />
           </span>
           <input
             className="input input--with-icon"
             style={{ height: 40, paddingRight: query ? 40 : undefined }}
             type="search"
             value={query}
-            placeholder="Search chats and people"
-            aria-label="Search chats"
+            enterKeyHint={musicMode ? "search" : undefined}
+            placeholder={musicMode ? "Search songs or artists" : "Search chats and people"}
+            aria-label={musicMode ? "Search songs" : "Search chats"}
             onChange={(event) => setQuery(event.target.value)}
           />
           {query && (
@@ -113,7 +141,7 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
               <Icon name="close" size={15} />
             </button>
           )}
-        </div>
+        </form>
 
         <div className="side-actions">
           <button type="button" className="side-action side-action--primary" onClick={onNewChat}>
@@ -141,6 +169,7 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
             { key: "all", label: "All" },
             { key: "unread", label: unreadTotal ? `Unread · ${unreadTotal}` : "Unread" },
             { key: "groups", label: "Groups" },
+            { key: "music", label: "Music" },
           ].map((tab) => (
             <button
               key={tab.key}
@@ -170,7 +199,9 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
       )}
 
       <div className="chat-list scroll-y">
-        {chatsLoading ? (
+        {musicMode ? (
+          <MusicResults state={music} onShare={onShareSong} />
+        ) : chatsLoading ? (
           Array.from({ length: 7 }).map((_, index) => <ChatSkeleton key={index} />)
         ) : visibleChats.length === 0 ? (
           <div className="empty-state">
@@ -193,6 +224,12 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
                   ? "Start a chat or create a group to get going."
                   : "Switch back to All to see every conversation."}
             </span>
+            {query && (
+              <button type="button" className="btn btn--secondary btn--sm" onClick={openMusic}>
+                <Icon name="music" size={14} />
+                Search songs instead
+              </button>
+            )}
             {!query && filter === "all" && (
               <button type="button" className="btn btn--secondary btn--sm" onClick={onNewChat}>
                 <Icon name="compose" size={14} />
@@ -201,7 +238,14 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
             )}
           </div>
         ) : (
-          visibleChats.map((chat) => (
+          <>
+          {query.trim() && (
+            <button type="button" className="song-search-hint" onClick={openMusic}>
+              <Icon name="music" size={16} />
+              <span>Search songs for &ldquo;{query.trim()}&rdquo;</span>
+            </button>
+          )}
+          {visibleChats.map((chat) => (
             <ChatListItem
               key={id(chat)}
               chat={chat}
@@ -213,7 +257,8 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings }) {
               onOpen={() => openChat(chat)}
               onToggleSelect={() => toggleChatSelection(id(chat))}
             />
-          ))
+          ))}
+          </>
         )}
       </div>
     </aside>

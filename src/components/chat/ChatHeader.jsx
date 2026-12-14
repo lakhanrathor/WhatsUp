@@ -13,6 +13,7 @@ import { useCall } from "../../context/CallContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
+import { followSong, setTogether, useFriendSong, useTogether } from "../../lib/music";
 import {
   chatAvatarSeed,
   chatAvatarSrc,
@@ -55,6 +56,9 @@ export default function ChatHeader({
 
   const isGroup = chat?.type === "group";
   const partner = chat ? chatPartner(chat, userId) : draftPartner;
+  const theirSong = useFriendSong(chat && !isGroup ? partner?._id : null);
+  const together = useTogether();
+  const listeningHere = Boolean(theirSong) && together === String(partner?._id);
   /** "Message yourself": no one to call. */
   const isSelf = !isGroup && Boolean(partner) && sameId(partner, userId);
   const name = chat ? chatDisplayName(chat, userId) : draftPartner?.username || "New chat";
@@ -108,6 +112,15 @@ export default function ChatHeader({
           </span>
           {base}
         </>
+      );
+    }
+
+    if (theirSong) {
+      return (
+        <span className="chat-head__music">
+          <Icon name="music" size={11} style={{ flexShrink: 0 }} />
+          <span>Listening to {theirSong.title}</span>
+        </span>
       );
     }
 
@@ -314,6 +327,31 @@ export default function ChatHeader({
       </button>
 
       <div className="panel-head__actions">
+        {theirSong && (
+          <button
+            type="button"
+            className={`btn btn--sm chat-head__join ${listeningHere ? "btn--primary" : "btn--secondary"}`}
+            onClick={() => {
+              if (listeningHere) {
+                setTogether(null);
+                return;
+              }
+              followSong({ ...theirSong, channel: "" }); // starts in this tap, so the browser allows sound
+              setTogether(partner._id);
+            }}
+            aria-pressed={listeningHere}
+            aria-label={listeningHere ? "Stop listening together" : `Listen to ${theirSong.title} together`}
+            title={listeningHere ? "Tap to stop listening together" : "Hear the same song at the same moment"}
+          >
+            <Icon name={listeningHere ? "users" : "music"} size={14} />
+            {listeningHere ? "Together" : (
+              <>
+                <span className="chat-head__join-long">Listen together</span>
+                <span className="chat-head__join-short">Join</span>
+              </>
+            )}
+          </button>
+        )}
         {!isSelf && (
         <>
         <button

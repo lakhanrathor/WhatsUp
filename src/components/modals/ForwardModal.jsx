@@ -21,7 +21,7 @@ import { id, pluralize } from "../../lib/format";
  * new message rather than a moved one — the list therefore hides chats you're
  * not allowed to post in.
  */
-export default function ForwardModal({ open, onClose, messageIds }) {
+export default function ForwardModal({ open, onClose, messageIds, shareText }) {
   const { user } = useAuth();
   const { chats, forwardMessages, messages } = useChat();
 
@@ -36,7 +36,7 @@ export default function ForwardModal({ open, onClose, messageIds }) {
     }
   }, [open]);
 
-  const count = messageIds?.length || 0;
+  const count = shareText ? 1 : messageIds?.length || 0;
 
   /** Only conversations this user may actually send to. */
   const options = useMemo(() => {
@@ -61,7 +61,7 @@ export default function ForwardModal({ open, onClose, messageIds }) {
    * caption has no text at all, so requiring text here used to warn that a
    * perfectly readable photo "can't be read on this device".
    */
-  const readable = (messageIds || []).filter((messageId) => {
+  const readable = shareText ? 1 : (messageIds || []).filter((messageId) => {
     const message = messages.find((item) => id(item) === messageId);
     if (!message || message.decryptError) return false;
     return Boolean(message.text) || hasAttachment(message);
@@ -71,7 +71,7 @@ export default function ForwardModal({ open, onClose, messageIds }) {
     if (!picked.length) return;
     setBusy(true);
     try {
-      const ok = await forwardMessages(messageIds, picked);
+      const ok = await forwardMessages(messageIds, picked, shareText ? [{ text: shareText }] : null);
       if (ok) onClose();
     } finally {
       setBusy(false);
@@ -82,9 +82,9 @@ export default function ForwardModal({ open, onClose, messageIds }) {
     <Modal
       open={open}
       onClose={onClose}
-      title={`Forward ${pluralize(count, "message")}`}
+      title={shareText ? "Send song" : `Forward ${pluralize(count, "message")}`}
       desc="Choose where to send a copy."
-      icon="forward"
+      icon={shareText ? "music" : "forward"}
       width="470px"
       footer={
         <>

@@ -13,6 +13,7 @@ import { callSummary } from "../../lib/callHistory";
 import { useCall } from "../../context/CallContext";
 import { isNativeApp } from "../../lib/google";
 import { tagPattern } from "../../lib/tags";
+import { parseSong, playSong, thumbOf } from "../../lib/music";
 import { canWatch, useSeenWatch } from "../../lib/seenWatch";
 import { useToast } from "../../context/ToastContext";
 
@@ -95,8 +96,38 @@ function LinkedText({ text, selectionMode }) {
   return parts;
 }
 
+/** A shared song: tapping it plays it in the app's mini player. */
+function SongCard({ song, selectionMode }) {
+  return (
+    <button
+      type="button"
+      className="song-card"
+      onClick={(event) => {
+        if (selectionMode) return; // the tap selects the message instead
+        event.stopPropagation();
+        playSong(song);
+      }}
+    >
+      <span className="song-card__thumb">
+        <img src={thumbOf(song.id)} alt="" loading="lazy" />
+        <span className="song-card__play">
+          <Icon name="play" size={16} />
+        </span>
+      </span>
+      <span className="song-card__body">
+        <span className="song-card__title">{song.title}</span>
+        <span className="song-card__meta">
+          <Icon name="music" size={12} /> Tap to play
+        </span>
+      </span>
+    </button>
+  );
+}
+
 /** Message text: "#Name" tags (groups) highlighted, the rest with clickable links. */
 function MessageText({ text, selectionMode, tagRe, myName }) {
+  const song = parseSong(text);
+  if (song) return <SongCard song={song} selectionMode={selectionMode} />;
   if (!tagRe) return <LinkedText text={text} selectionMode={selectionMode} />;
   const parts = [];
   let last = 0;

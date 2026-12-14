@@ -6,6 +6,7 @@ import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoVie
 import { attachmentLabel } from "../../lib/attachments";
 import { callPreview } from "../../lib/callHistory";
 import { listTimestamp, sameId } from "../../lib/format";
+import { useFriendSong } from "../../lib/music";
 import {
   chatAvatarSeed,
   chatAvatarSrc,
@@ -104,6 +105,9 @@ export default function ChatListItem({
     previewIsPlaceholder = false;
   }
 
+  // "Listening to …" wins while it lasts: it's live, and the chat has a Join button.
+  const theirSong = useFriendSong(isGroup ? null : partner?._id);
+
   return (
     <button
       type="button"
@@ -151,8 +155,15 @@ export default function ChatListItem({
           <span
             className={`chat-item__preview ${
               !reacted && isRestricted(last) ? "chat-item__preview--restricted" : ""
-            }`}
+            } ${theirSong ? "chat-item__preview--music" : ""}`}
           >
+            {theirSong ? (
+              <>
+                <Icon name="music" size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
+                Listening to {theirSong.title}
+              </>
+            ) : (
+            <>
             {!reacted && isRestricted(last) && (
               <Icon
                 name="lock"
@@ -167,6 +178,8 @@ export default function ChatListItem({
             )}
             {!reacted && lastIsMine && last.status && !last.callInfo && <Ticks status={last.status} />}
             {previewIsPlaceholder ? <em>{preview}</em> : preview}
+            </>
+            )}
           </span>
 
           {selectionMode ? (

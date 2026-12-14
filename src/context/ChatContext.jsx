@@ -861,10 +861,11 @@ export function ChatProvider({ children }) {
    * client already holds.
    */
   const forwardMessages = useCallback(
-    async (messageIds, targetChatIds) => {
-      if (!messageIds?.length || !targetChatIds?.length) return false;
+    async (messageIds, targetChatIds, items = null) => {
+      if (!(items || messageIds)?.length || !targetChatIds?.length) return false;
 
-      const picked = messages
+      // `items` sends new text (a shared song) through the same path instead.
+      const picked = items || messages
         .filter((message) => messageIds.includes(id(message)))
         /* Anything unreadable here is unreadable to re-seal, and an attachment
            is forwardable on its own. */
@@ -924,7 +925,7 @@ export function ChatProvider({ children }) {
             const saved = await chatApi.sendMessage({
               chatId: id(target),
               senderId: userId,
-              forwarded: true,
+              forwarded: !items,
               ...body,
             });
 
@@ -940,13 +941,13 @@ export function ChatProvider({ children }) {
         }
       }
 
-      setSelectedMessageIds([]);
+      if (!items) setSelectedMessageIds([]);
       await loadChats();
 
       if (sent) {
         const chats$ = targetChatIds.length;
         toast.success(
-          `Forwarded to ${chats$} ${chats$ === 1 ? "chat" : "chats"}`,
+          `${items ? "Sent" : "Forwarded"} to ${chats$} ${chats$ === 1 ? "chat" : "chats"}`,
           failed ? `${failed} copy${failed === 1 ? "" : "ies"} couldn't be sent.` : undefined
         );
       } else {
