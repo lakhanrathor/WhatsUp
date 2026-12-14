@@ -14,12 +14,30 @@ const set = (song) => {
   listeners.forEach((fn) => fn());
 };
 
+/** The list a song was picked from (search results), for previous / next. */
+let queue = [];
+
 /** Picking a song yourself stops following anyone. */
-export const playSong = (song) => {
+export const playSong = (song, list) => {
   setTogether(null);
+  queue = song ? (list?.some((s) => s.id === song.id) ? list : [song]) : [];
   set(song);
 };
 export const stopSong = () => playSong(null);
+
+/** Where the current song sits in its list: { hasPrev, hasNext }. */
+export function queueInfo() {
+  const i = current ? queue.findIndex((s) => s.id === current.id) : -1;
+  return { hasPrev: i > 0, hasNext: i >= 0 && i < queue.length - 1 };
+}
+
+/** Previous (-1) or next (+1) song in the list. False at either end. */
+export function stepSong(step) {
+  const i = current ? queue.findIndex((s) => s.id === current.id) : -1;
+  const song = i >= 0 ? queue[i + step] : null;
+  if (song) set(song);
+  return Boolean(song);
+}
 /** The host moved to another song: follow without leaving. */
 export const followSong = (song) => set(song);
 

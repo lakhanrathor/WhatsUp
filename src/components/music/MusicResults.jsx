@@ -38,7 +38,7 @@ export default function MusicResults({ state, onShare }) {
     const playing = current?.id === song.id;
     return (
       <div key={song.id} className={`song-row ${playing ? "song-row--playing" : ""}`}>
-        <button type="button" className="song-row__main" onClick={() => playSong(song)}>
+        <button type="button" className="song-row__main" onClick={() => playSong(song, songs)}>
           <img className="song-row__thumb" src={thumbOf(song.id)} alt="" loading="lazy" />
           <span className="song-row__body">
             <span className="song-row__title">{song.title}</span>

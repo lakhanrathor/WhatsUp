@@ -592,10 +592,20 @@
   border-radius: var(--r-lg);
   background: var(--surface);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
+  padding: 6px 6px 0; /* a frame round the video to grab it by */
+  cursor: grab;
+  touch-action: none; /* a drag moves the player instead of scrolling the page */
+  user-select: none;
+}
+
+.mini-player:active {
+  cursor: grabbing;
 }
 
 .mini-player__video {
   display: block;
+  overflow: hidden;
+  border-radius: calc(var(--r-lg) - 5px);
   width: 100%;
   aspect-ratio: 16 / 9;
   border: 0;
@@ -609,15 +619,6 @@
   padding: 4px 4px 4px var(--sp-2);
 }
 
-.mini-player__bar {
-  cursor: grab;
-  touch-action: none; /* a drag moves the player instead of scrolling the page */
-  user-select: none;
-}
-
-.mini-player__bar:active {
-  cursor: grabbing;
-}
 
 .mini-player__grip {
   flex: none;
@@ -771,6 +772,28 @@
 
 .chat-item__join--on {
   border-color: transparent;
+  background-image: var(--grad-brand);
+  color: #fff;
+}
+
+/* Previous / play-pause / next (the host's; listeners follow the host instead). */
+.mini-player__controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-3);
+  padding-top: 4px;
+}
+
+.mini-player__controls .icon-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.mini-player__play {
+  width: 34px;
+  height: 34px;
+  border-radius: var(--r-full);
   background-image: var(--grad-brand);
   color: #fff;
 }

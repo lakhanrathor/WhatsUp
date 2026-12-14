@@ -13,6 +13,8 @@ import {
   setListenersWithMe,
   setMusicShare,
   setTogether,
+  stepSong,
+  queueInfo,
   stopSong,
   useCurrentSong,
   useListenersWithMe,
@@ -125,8 +127,11 @@ function useMusicSync({ song, share, together, control, nameOf }) {
       socket.emit("music:now", null);
       return;
     }
-    // Until the player has this song loaded its position would read 0 and pull listeners back.
-    if (!player || control.current.loadedId !== song.id) return;
+    // Until the player has this song loaded its position would read 0: send the song alone.
+    if (!player || control.current.loadedId !== song.id) {
+      socket.emit("music:now", { id: song.id, title: song.title });
+      return;
+    }
     const state = player.getPlayerState?.();
     socket.emit("music:now", {
       id: song.id,
@@ -178,8 +183,9 @@ function useMusicSync({ song, share, together, control, nameOf }) {
     const onSync = ({ hostId, state } = {}) => {
       if (!hostId || String(hostId) !== control.current.together) return;
       if (!state) {
-        setTogether(null);
+        // The host stopped (or hid it, or went offline): the music stops for everyone.
         control.current.pending = null;
+        stopSong();
         toast.info("Listening together ended", `${nameOf(hostId) || "They"} stopped the music.`);
         return;
       }
@@ -243,10 +249,25 @@ export default function MiniPlayer({ onShare }) {
 
   useMusicSync({ song, share, together, control, nameOf });
 
+  const [playing, setPlaying] = useState(false);
   const onPlayerState = useCallback((state) => {
-    if (control.current.together) control.current.apply?.();
-    else control.current.report?.(); // loaded, play, pause, seek: tell listeners now
+    if (state === PLAYING) setPlaying(true);
+    if (state === PAUSED || state === ENDED) setPlaying(false);
+    if (control.current.together) {
+      control.current.apply?.();
+      return;
+    }
+    // A song ended: on to the next one in the list (listeners follow).
+    if (state === ENDED && stepSong(1)) return;
+    control.current.report?.(); // loaded, play, pause, seek: tell listeners now
   }, []);
+
+  const togglePlay = () => {
+    const player = control.current.player;
+    if (!player) return;
+    if (player.getPlayerState?.() === PLAYING) player.pauseVideo();
+    else player.playVideo();
+  };
 
   const ref = useRef(null);
   const drag = useRef(null);
@@ -297,6 +318,12 @@ export default function MiniPlayer({ onShare }) {
     <div
       ref={ref}
       className="mini-player"
+      // Drag from anywhere on the card. YouTube's video keeps its own touches (their rules forbid covering it).
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={onPointerUp}
+      title="Drag to move"
       style={pos ? { left: pos.x, top: pos.y, right: "auto", bottom: "auto" } : undefined}
       role="region"
       aria-label="Music player"
@@ -313,13 +340,41 @@ export default function MiniPlayer({ onShare }) {
           )}
         </div>
       )}
+      {!together && (
+        <div className="mini-player__controls">
+          <button
+            type="button"
+            className="icon-btn icon-btn--sm"
+            onClick={() => stepSong(-1)}
+            disabled={!queueInfo().hasPrev}
+            aria-label="Previous song"
+            title="Previous"
+          >
+            <Icon name="skipBack" size={15} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn mini-player__play"
+            onClick={togglePlay}
+            aria-label={playing ? "Pause" : "Play"}
+            title={withMe.length ? `${playing ? "Pause" : "Play"} for everyone listening` : playing ? "Pause" : "Play"}
+          >
+            <Icon name={playing ? "pause" : "play"} size={16} />
+          </button>
+          <button
+            type="button"
+            className="icon-btn icon-btn--sm"
+            onClick={() => stepSong(1)}
+            disabled={!queueInfo().hasNext}
+            aria-label="Next song"
+            title="Next"
+          >
+            <Icon name="skipForward" size={15} />
+          </button>
+        </div>
+      )}
       <div
         className="mini-player__bar"
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={onPointerUp}
-        onPointerCancel={onPointerUp}
-        title="Drag to move"
       >
         <span className="mini-player__grip" aria-hidden="true" />
         <span className="mini-player__title">{song.title}</span>

@@ -112,6 +112,8 @@ function registerMusicHandlers(io, socket, onlineUsers) {
       return;
     }
 
+    // No position yet: the host's player is still loading. Announce the song, don't move listeners.
+    const hasPos = data.pos !== undefined && data.pos !== null;
     const pos = Number(data.pos);
     nowPlaying.set(userId, {
       id: data.id,
@@ -120,7 +122,7 @@ function registerMusicHandlers(io, socket, onlineUsers) {
       playing: data.playing !== false,
       at: Date.now(),
     });
-    syncListeners(io, userId);
+    if (hasPos) syncListeners(io, userId);
     // Contacts only hear about a new song, not every position update.
     if (!before || before.id !== data.id || before.title !== title) {
       try {
