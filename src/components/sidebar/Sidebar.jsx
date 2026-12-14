@@ -38,10 +38,12 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShare
     hideSelectedChats,
   } = useChat();
 
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(""); // chats
+  const [songQuery, setSongQuery] = useState(""); // Music tab: its own text, so the tabs don't share it
   const [filter, setFilter] = useState("all"); // all | unread | groups | music
   const [music, setMusic] = useState({ status: "idle", songs: [], error: "", searched: "" });
   const musicMode = filter === "music";
+  const shown = musicMode ? songQuery : query;
 
   /* Only on Enter, never per keystroke: the free quota is about 100 searches a day. */
   const findSongs = async (text) => {
@@ -57,6 +59,8 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShare
 
   const openMusic = () => {
     setFilter("music");
+    setSongQuery(query);
+    setQuery("");
     findSongs(query);
   };
 
@@ -115,7 +119,7 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShare
           className="input-wrap"
           onSubmit={(event) => {
             event.preventDefault();
-            if (musicMode) findSongs(query);
+            if (musicMode) findSongs(songQuery);
           }}
         >
           <span className="input-wrap__icon">
@@ -123,19 +127,19 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShare
           </span>
           <input
             className="input input--with-icon"
-            style={{ height: 40, paddingRight: query ? 40 : undefined }}
+            style={{ height: 40, paddingRight: shown ? 40 : undefined }}
             type="search"
-            value={query}
+            value={shown}
             enterKeyHint={musicMode ? "search" : undefined}
             placeholder={musicMode ? "Search songs or artists" : "Search chats and people"}
             aria-label={musicMode ? "Search songs" : "Search chats"}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => (musicMode ? setSongQuery : setQuery)(event.target.value)}
           />
-          {query && (
+          {shown && (
             <button
               type="button"
               className="icon-btn icon-btn--sm input-wrap__action"
-              onClick={() => setQuery("")}
+              onClick={() => (musicMode ? setSongQuery : setQuery)("")}
               aria-label="Clear search"
             >
               <Icon name="close" size={15} />

@@ -21,12 +21,15 @@ import {
   useMusicShare,
   useTogether,
 } from "../../lib/music";
-import { ENDED, PAUSED, PLAYING, loadYouTube } from "../../lib/youtube";
+import { BUFFERING, ENDED, PAUSED, PLAYING, loadYouTube } from "../../lib/youtube";
+import { formatCallLength } from "../../lib/callHistory";
 
 const POS_KEY = "whatsup:playerPos";
 const EDGE = 8;
 const TICK_MS = 5000; // host -> listeners position update while someone listens
 const DRIFT_S = 2; // listeners re-seek when further off than this
+const SEEK_GAP_MS = 4000;
+const BIG_JUMP_S = 10;
 
 const savedPos = () => {
   try {
@@ -111,6 +114,62 @@ function YouTubeFrame({ song, control, onState }) {
 }
 
 /**
+ * A big, easy timeline (YouTube's own is a thin line in a player this small).
+ * The host's moves everyone listening; a listener's only shows the position.
+ */
+function SeekBar({ control, readOnly }) {
+  const [time, setTime] = useState(0);
+  const [length, setLength] = useState(0);
+  const scrub = useRef(null); // value while being dragged
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const player = control.current.player;
+      if (!player?.getCurrentTime || scrub.current !== null) return;
+      setTime(player.getCurrentTime() || 0);
+      setLength(player.getDuration?.() || 0);
+    }, 500);
+    return () => clearInterval(timer);
+  }, [control]);
+
+  const finish = () => {
+    if (scrub.current === null) return;
+    control.current.player?.seekTo(scrub.current, true);
+    scrub.current = null;
+    control.current.scrubbing = false;
+    // A jump while paused fires no player event, so tell listeners directly.
+    setTimeout(() => control.current.report?.(), 300);
+  };
+
+  return (
+    <div className="mini-player__seek">
+      <span>{formatCallLength(time)}</span>
+      <input
+        type="range"
+        min={0}
+        max={Math.max(1, Math.floor(length))}
+        step={1}
+        value={Math.min(time, length || time)}
+        disabled={readOnly || !length}
+        aria-label="Song position"
+        aria-valuetext={`${formatCallLength(time)} of ${formatCallLength(length)}`}
+        onChange={(event) => {
+          const value = Number(event.target.value);
+          scrub.current = value;
+          control.current.scrubbing = true; // listeners get the final spot, not every step
+          setTime(value);
+          control.current.player?.seekTo(value, false); // preview while dragging
+        }}
+        onPointerUp={finish}
+        onKeyUp={finish}
+        onBlur={finish}
+      />
+      <span>{formatCallLength(length)}</span>
+    </div>
+  );
+}
+
+/**
  * The socket side: "Listening to …" for your contacts, hosting (sending your
  * position to people listening with you) and following a host.
  */
@@ -121,7 +180,7 @@ function useMusicSync({ song, share, together, control, nameOf }) {
 
   /** What this player is doing now, for listeners. */
   const report = useCallback(() => {
-    if (!socket || !connected) return;
+    if (!socket || !connected || control.current.scrubbing) return;
     const player = control.current.player;
     if (!share || !song) {
       socket.emit("music:now", null);
@@ -160,11 +219,20 @@ function useMusicSync({ song, share, together, control, nameOf }) {
     const want = control.current.pending;
     const player = control.current.player;
     if (!want || !player || control.current.loadedId !== want.id) return;
-    const target = want.target + (want.playing ? (Date.now() - want.at) / 1000 : 0);
-    if (Math.abs((player.getCurrentTime?.() || 0) - target) > DRIFT_S) player.seekTo(target, true);
     const state = player.getPlayerState?.();
-    if (want.playing && state !== PLAYING) player.playVideo();
-    if (!want.playing && state === PLAYING) player.pauseVideo();
+    if (!want.playing && (state === PLAYING || state === BUFFERING)) player.pauseVideo();
+    if (want.playing && state !== PLAYING && state !== BUFFERING) player.playVideo();
+    // Small corrections wait until it's playing or paused, and never twice within a few
+    // seconds, so a slow connection catches up instead of being sent back to load again.
+    // A real jump by the host (far off) goes through even while loading.
+    if (Date.now() - (control.current.lastSeek || 0) < SEEK_GAP_MS) return;
+    const target = want.target + (want.playing ? (Date.now() - want.at) / 1000 : 0);
+    const off = Math.abs((player.getCurrentTime?.() || 0) - target);
+    const settled = state === PLAYING || state === PAUSED;
+    if (settled ? off > DRIFT_S : off > BIG_JUMP_S) {
+      control.current.lastSeek = Date.now();
+      player.seekTo(target, true);
+    }
   }, [control]);
   control.current.apply = apply;
 
@@ -289,7 +357,7 @@ export default function MiniPlayer({ onShare }) {
   if (!song) return null;
 
   const onPointerDown = (event) => {
-    if (event.button !== 0 || event.target.closest("button")) return;
+    if (event.button !== 0 || event.target.closest("button, input")) return;
     const rect = ref.current.getBoundingClientRect();
     drag.current = { dx: event.clientX - rect.left, dy: event.clientY - rect.top };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -340,6 +408,7 @@ export default function MiniPlayer({ onShare }) {
           )}
         </div>
       )}
+      <SeekBar control={control} readOnly={Boolean(together)} />
       {!together && (
         <div className="mini-player__controls">
           <button

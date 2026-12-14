@@ -30,3 +30,4 @@ export function loadYouTube() {
 export const PLAYING = 1;
 export const PAUSED = 2;
 export const ENDED = 0;
+export const BUFFERING = 3;

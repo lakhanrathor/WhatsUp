@@ -28,9 +28,13 @@ async function contactsOf(userId) {
   return [...ids];
 }
 
-async function announce(io, userId, song) {
-  const shown = song ? { id: song.id, title: song.title } : null;
-  for (const id of await contactsOf(userId)) {
+/** Tells their contacts what they're playing now. Read after the lookup, so a stop that
+    lands while it runs can't be overtaken by an older "now playing". */
+async function announce(io, userId) {
+  const ids = await contactsOf(userId);
+  const now = nowPlaying.get(userId);
+  const shown = now ? { id: now.id, title: now.title } : null;
+  for (const id of ids) {
     io.to(userRoom(id)).emit("music:now", { userId, song: shown });
   }
 }
@@ -107,7 +111,7 @@ function registerMusicHandlers(io, socket, onlineUsers) {
     if (!valid) {
       if (before) {
         endHosting(io, userId);
-        announce(io, userId, null).catch(() => {});
+        announce(io, userId).catch(() => {});
       }
       return;
     }
@@ -126,7 +130,7 @@ function registerMusicHandlers(io, socket, onlineUsers) {
     // Contacts only hear about a new song, not every position update.
     if (!before || before.id !== data.id || before.title !== title) {
       try {
-        await announce(io, userId, nowPlaying.get(userId));
+        await announce(io, userId);
       } catch (error) {
         console.warn("music:now failed:", error.message);
       }
@@ -162,7 +166,7 @@ function registerMusicHandlers(io, socket, onlineUsers) {
     leave(io, userId);
     if (nowPlaying.has(userId)) {
       endHosting(io, userId);
-      announce(io, userId, null).catch(() => {});
+      announce(io, userId).catch(() => {});
     }
   });
 }
