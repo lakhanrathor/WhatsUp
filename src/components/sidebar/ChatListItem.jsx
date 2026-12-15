@@ -6,7 +6,7 @@ import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoVie
 import { attachmentLabel } from "../../lib/attachments";
 import { callPreview } from "../../lib/callHistory";
 import { listTimestamp, sameId } from "../../lib/format";
-import { followSong, setTogether, useFriendSong, useTogether } from "../../lib/music";
+import { followSong, setTogether, usePlayingIn, useTogether } from "../../lib/music";
 import {
   chatAvatarSeed,
   chatAvatarSrc,
@@ -106,9 +106,16 @@ export default function ChatListItem({
   }
 
   // "Listening to …" wins while it lasts: it's live, and the chat has a Join button.
-  const theirSong = useFriendSong(isGroup ? null : partner?._id);
+  const playing = usePlayingIn(chat, userId);
+  const host = playing[0]; // in a group, the first member playing (or the one you're with)
+  const theirSong = host?.song;
   const together = useTogether();
-  const listeningHere = Boolean(theirSong) && together === String(partner?._id);
+  const listeningHere = Boolean(host) && together === host.userId;
+  const musicLine = host
+    ? isGroup
+      ? `${host.name}${playing.length > 1 ? ` +${playing.length - 1}` : ""}: listening to ${host.song.title}`
+      : `Listening to ${host.song.title}`
+    : "";
   const showJoin = Boolean(theirSong) && !selectionMode;
 
   const toggleTogether = () => {
@@ -117,7 +124,7 @@ export default function ChatListItem({
       return;
     }
     followSong({ ...theirSong, channel: "" }); // starts in this tap, so the browser allows sound
-    setTogether(partner._id);
+    setTogether(host.userId);
   };
 
   return (
@@ -175,7 +182,7 @@ export default function ChatListItem({
             {theirSong ? (
               <>
                 <Icon name="music" size={12} style={{ display: "inline", verticalAlign: "-2px", marginRight: 4 }} />
-                Listening to {theirSong.title}
+                {musicLine}
               </>
             ) : (
             <>
@@ -213,7 +220,7 @@ export default function ChatListItem({
         className={`chat-item__join ${listeningHere ? "chat-item__join--on" : ""}`}
         onClick={toggleTogether}
         aria-pressed={listeningHere}
-        aria-label={listeningHere ? `Stop listening together with ${name}` : `Listen together with ${name}`}
+        aria-label={listeningHere ? `Stop listening together with ${host.name}` : `Listen together with ${host.name}`}
         title={listeningHere ? "Listening together. Tap to stop" : "Listen together"}
       >
         <Icon name={listeningHere ? "users" : "music"} size={13} />

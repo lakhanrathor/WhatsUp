@@ -341,6 +341,12 @@ const paths = {
   ),
   play: <path d="M8 5.2 19 12 8 18.8Z" />,
   pause: <path d="M8 5v14M16 5v14" />,
+  volume: (
+    <>
+      <path d="M4 9.5v5h3.5L12 19V5L7.5 9.5Z" />
+      <path d="M15.5 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11" />
+    </>
+  ),
   skipBack: (
     <>
       <path d="M18 5.5v13L8.5 12Z" />

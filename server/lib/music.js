@@ -2,10 +2,10 @@ const Chat = require("../models/Chat");
 const { userRoom } = require("./realtime");
 
 /**
- * Music between people who have a 1:1 chat.
+ * Music between people who share a chat (1:1 or a group they're both in).
  *
- * "Listening to …": what someone plays in the app's player, shown to their 1:1
- * contacts while they leave sharing on. "Listen together": a contact joins and
+ * "Listening to …": what someone plays in the app's player, shown to everyone they
+ * share a chat with while they leave sharing on. "Listen together": a contact joins and
  * their player follows the host's (song, position, play/pause). Everything is
  * in memory only and ends when the host stops or goes offline.
  */
@@ -17,12 +17,27 @@ const SONG_ID = /^[\w-]{11}$/;
 const MAX_EVENTS = 30; // per 10 s per socket: plenty for play/pause/seek, not a flood
 const WINDOW_MS = 10 * 1000;
 
-/** Everyone this user has a 1:1 chat with. */
+/**
+ * Everyone this user shares a chat with: 1:1 partners and current group members.
+ * A group's audience is its active members (people removed from it are left out),
+ * the same rule the app uses for who a message is sealed for.
+ */
 async function contactsOf(userId) {
-  const chats = await Chat.find({ type: "private", members: userId }).select("members").lean();
+  const chats = await Chat.find({ members: userId })
+    .select("type members activeMembers removedMembers")
+    .lean();
   const ids = new Set();
   for (const chat of chats) {
-    for (const member of chat.members || []) ids.add(String(member));
+    let audience = (chat.members || []).map(String);
+    if (chat.type === "group") {
+      if (chat.activeMembers?.length) audience = chat.activeMembers.map(String);
+      else {
+        const removed = new Set((chat.removedMembers || []).map((entry) => String(entry?.user)));
+        audience = audience.filter((member) => !removed.has(member));
+      }
+    }
+    if (!audience.includes(String(userId))) continue; // removed from this group
+    audience.forEach((member) => ids.add(member));
   }
   ids.delete(String(userId));
   return [...ids];
@@ -145,7 +160,7 @@ function registerMusicHandlers(io, socket, onlineUsers) {
       return;
     }
     try {
-      // Only someone the host shares a 1:1 chat with, i.e. who could see "Listening to".
+      // Only someone who shares a chat with the host, i.e. who could see "Listening to".
       if (!(await contactsOf(userId)).includes(hostId)) return;
     } catch {
       return;

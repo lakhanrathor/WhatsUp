@@ -13,7 +13,7 @@ import { useCall } from "../../context/CallContext";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
-import { followSong, setTogether, useFriendSong, useTogether } from "../../lib/music";
+import { followSong, setTogether, usePlayingIn, useTogether } from "../../lib/music";
 import {
   chatAvatarSeed,
   chatAvatarSrc,
@@ -56,9 +56,11 @@ export default function ChatHeader({
 
   const isGroup = chat?.type === "group";
   const partner = chat ? chatPartner(chat, userId) : draftPartner;
-  const theirSong = useFriendSong(chat && !isGroup ? partner?._id : null);
+  const playing = usePlayingIn(chat, userId);
+  const host = playing[0]; // in a group, the first member playing (or the one you're with)
+  const theirSong = host?.song;
   const together = useTogether();
-  const listeningHere = Boolean(theirSong) && together === String(partner?._id);
+  const listeningHere = Boolean(host) && together === host.userId;
   /** "Message yourself": no one to call. */
   const isSelf = !isGroup && Boolean(partner) && sameId(partner, userId);
   const name = chat ? chatDisplayName(chat, userId) : draftPartner?.username || "New chat";
@@ -93,6 +95,18 @@ export default function ChatHeader({
     }
     if (!chat) return "Draft — send a message to start";
 
+    if (host) {
+      const who = isGroup ? `${host.name}${playing.length > 1 ? ` +${playing.length - 1}` : ""}: listening to` : "Listening to";
+      return (
+        <span className="chat-head__music">
+          <Icon name="music" size={11} style={{ flexShrink: 0 }} />
+          <span>
+            {who} {theirSong.title}
+          </span>
+        </span>
+      );
+    }
+
     const lock = (
       <Icon
         name="lock"
@@ -112,15 +126,6 @@ export default function ChatHeader({
           </span>
           {base}
         </>
-      );
-    }
-
-    if (theirSong) {
-      return (
-        <span className="chat-head__music">
-          <Icon name="music" size={11} style={{ flexShrink: 0 }} />
-          <span>Listening to {theirSong.title}</span>
-        </span>
       );
     }
 
@@ -337,10 +342,10 @@ export default function ChatHeader({
                 return;
               }
               followSong({ ...theirSong, channel: "" }); // starts in this tap, so the browser allows sound
-              setTogether(partner._id);
+              setTogether(host.userId);
             }}
             aria-pressed={listeningHere}
-            aria-label={listeningHere ? "Stop listening together" : `Listen to ${theirSong.title} together`}
+            aria-label={listeningHere ? "Stop listening together" : `Listen to ${theirSong.title} together with ${host.name}`}
             title={listeningHere ? "Tap to stop listening together" : "Hear the same song at the same moment"}
           >
             <Icon name={listeningHere ? "users" : "music"} size={14} />

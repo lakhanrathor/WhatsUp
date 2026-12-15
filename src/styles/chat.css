@@ -3183,3 +3183,36 @@
   font-size: var(--text-xs);
   opacity: 0.75;
 }
+
+/* Translated message: the switch back to the original under the text. */
+.bubble__translated {
+  display: block;
+  margin-top: 3px;
+  padding: 0;
+  color: inherit;
+  opacity: 0.7;
+  font-size: var(--text-2xs);
+  font-style: italic;
+  text-align: left;
+}
+
+.bubble__translated:hover {
+  opacity: 1;
+  text-decoration: underline;
+}
+
+/* 🔊 read aloud, beside the time. */
+.bubble__listen {
+  display: inline-flex;
+  align-items: center;
+  margin-right: 4px;
+  padding: 2px;
+  border-radius: var(--r-full);
+  color: inherit;
+  opacity: 0.8;
+}
+
+.bubble__listen:hover {
+  opacity: 1;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+}

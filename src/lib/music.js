@@ -1,5 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useMemo, useSyncExternalStore } from "react";
 import api from "./api";
+import { activeMembersOf, chatDisplayName, chatPartner } from "./chat";
+import { id, sameId } from "./format";
 
 /**
  * The song playing in the mini player, shared by the search results, song
@@ -75,6 +77,40 @@ export const useFriendSong = (userId) =>
     },
     () => (userId ? friends.get(String(userId)) || null : null)
   );
+
+const useFriendSongs = () =>
+  useSyncExternalStore(
+    (fn) => {
+      friendListeners.add(fn);
+      return () => friendListeners.delete(fn);
+    },
+    () => friends
+  );
+
+/**
+ * Who in this chat is playing music: the partner in a 1:1, or the other current
+ * members of a group. [{ userId, name, song }], the one you're listening with first.
+ */
+export function usePlayingIn(chat, userId) {
+  const all = useFriendSongs();
+  const with$ = useTogether();
+  return useMemo(() => {
+    if (!chat || !all.size) return [];
+    const people =
+      chat.type === "group"
+        ? activeMembersOf(chat).filter((member) => !sameId(member, userId))
+        : [chatPartner(chat, userId)].filter(Boolean);
+    const list = people
+      .map((member) => {
+        const song = all.get(String(id(member)));
+        if (!song) return null;
+        const name = chat.type === "group" ? member.username || "Someone" : chatDisplayName(chat, userId);
+        return { userId: String(id(member)), name, song };
+      })
+      .filter(Boolean);
+    return list.sort((a, b) => (b.userId === with$) - (a.userId === with$));
+  }, [chat, userId, all, with$]);
+}
 
 /* ---- Whether your own song is shown to them. On unless you turn it off. ---- */
 

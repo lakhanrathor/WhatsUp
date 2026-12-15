@@ -14,6 +14,7 @@ import { useCall } from "../../context/CallContext";
 import { isNativeApp } from "../../lib/google";
 import { tagPattern } from "../../lib/tags";
 import { parseSong, playSong, thumbOf } from "../../lib/music";
+import { canSpeak, speakMessage, useLanguageSettings, useTranslation } from "../../lib/language";
 import { canWatch, useSeenWatch } from "../../lib/seenWatch";
 import { useToast } from "../../context/ToastContext";
 
@@ -192,6 +193,21 @@ function MessageRow({
   /* The bell (notify me when seen): yours to see only, kept on this device. */
   const seenWatch = useSeenWatch();
   const toast = useToast();
+
+  /* Translate and read aloud (on this device): messages you receive, not songs or calls. */
+  const { readAloud } = useLanguageSettings();
+  const readable = !isMine && !isCall && !message.decryptError && Boolean(message.text) && !parseSong(message.text);
+  const { translated } = useTranslation(message, readable);
+  const [showOriginal, setShowOriginal] = useState(false);
+  const shownText = translated && !showOriginal ? translated : message.text;
+  const listen = async (event) => {
+    event.stopPropagation();
+    try {
+      await speakMessage(message);
+    } catch (error) {
+      toast.error("Couldn't read it aloud", error.message);
+    }
+  };
   const watching = seenWatch.isWatching(message);
   const toggleWatch = async () => {
     try {
@@ -510,13 +526,37 @@ function MessageRow({
               {/* A picture sent without a caption has no text to render. */}
               {message.text ? (
                 <span className={`bubble__text ${asSticker ? "bubble__text--sticker" : ""}`}>
-                  <MessageText text={message.text} selectionMode={selectionMode} tagRe={tagRe} myName={myName} />
+                  <MessageText text={shownText} selectionMode={selectionMode} tagRe={tagRe} myName={myName} />
                 </span>
               ) : null}
+              {translated && (
+                <button
+                  type="button"
+                  className="bubble__translated"
+                  onClick={(event) => {
+                    if (selectionMode) return;
+                    event.stopPropagation();
+                    setShowOriginal((v) => !v);
+                  }}
+                >
+                  {showOriginal ? "Show translation" : "Translated · Show original"}
+                </button>
+              )}
             </>
           )}
 
           <span className="bubble__meta">
+            {readable && readAloud !== "off" && canSpeak() && (
+              <button
+                type="button"
+                className="bubble__listen"
+                onClick={listen}
+                aria-label="Read this message aloud"
+                title="Read aloud"
+              >
+                <Icon name="volume" size={13} />
+              </button>
+            )}
             {formatClock(message.createdAt)}
             {watching && (
               <span className="bubble__watch" title="You'll be notified when this is seen (only you see this)">

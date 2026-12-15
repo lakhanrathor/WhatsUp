@@ -52,6 +52,14 @@
             android:exported="false" />
     </application>
 
+    <!-- Read aloud (LanguagePlugin): Android 11+ only lets the app find the phone's
+         text-to-speech engine if it says it uses one. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+    </queries>
+
     <!-- Permissions -->
 
     <uses-permission android:name="android.permission.INTERNET" />

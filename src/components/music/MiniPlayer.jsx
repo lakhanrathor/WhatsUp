@@ -310,7 +310,13 @@ export default function MiniPlayer({ onShare }) {
   const nameOf = useCallback(
     (otherId) => {
       const chat = chats.find((c) => c.type !== "group" && sameId(chatPartner(c, user.id), otherId));
-      return chat ? chatDisplayName(chat, user.id) : "";
+      if (chat) return chatDisplayName(chat, user.id);
+      // Someone you only share a group with.
+      for (const c of chats) {
+        const member = (c.members || []).find((m) => sameId(m, otherId));
+        if (member?.username) return member.username;
+      }
+      return "";
     },
     [chats, user.id]
   );

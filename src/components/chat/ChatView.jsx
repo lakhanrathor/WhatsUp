@@ -14,6 +14,48 @@ import { useChat } from "../../context/ChatContext";
 import { useDialog } from "../../context/DialogContext";
 import { chatDisplayName } from "../../lib/chat";
 import { encryptionStatusFor } from "../../lib/messageCrypto";
+import { canSpeak, speakMessage, stopSpeaking, useLanguageSettings } from "../../lib/language";
+import { parseSong } from "../../lib/music";
+import { sameId } from "../../lib/format";
+
+/**
+ * "Read messages aloud: Automatically": a new message someone sends in the open
+ * chat is read out (in your language if translation is on). Never the history
+ * when you open a chat, never your own, and only while the app is on screen.
+ */
+function useAutoRead(messages, chatId, userId, loading) {
+  const { readAloud } = useLanguageSettings();
+  const seen = useRef({ chatId: null, ids: new Set() });
+
+  useEffect(() => {
+    const state = seen.current;
+    if (state.chatId !== chatId) {
+      state.chatId = chatId;
+      state.ids = new Set();
+      state.ready = false;
+      stopSpeaking();
+    }
+    const wasReady = state.ready; // the chat's history has been through once
+    if (!loading) state.ready = true;
+    const fresh = messages.filter((m) => !state.ids.has(String(m._id)));
+    if (!fresh.length) return;
+    const last = messages[messages.length - 1];
+    // History loading (opening the chat, scrolling up) brings many at once: none are read.
+    const arrived =
+      wasReady &&
+      !loading &&
+      fresh.length === 1 &&
+      fresh[0] === last &&
+      Date.now() - new Date(last.createdAt).getTime() < 2 * 60 * 1000; // never an old one
+    if (arrived && !last.text && !last.decryptError) return; // still being decrypted: check again when it is
+    fresh.forEach((m) => state.ids.add(String(m._id)));
+    if (!arrived || readAloud !== "auto" || document.hidden || !canSpeak()) return;
+    if (sameId(last.senderId, userId) || last.callInfo || last.decryptError || parseSong(last.text)) return;
+    speakMessage(last).catch(() => {});
+  }, [chatId, messages, loading, readAloud, userId]);
+
+  useEffect(() => stopSpeaking, []); // leaving the chat screen stops it
+}
 
 /** How long messages stay back after you touch or scroll them during video chat. */
 const PEEK_MS = 5000;
@@ -101,6 +143,7 @@ export default function ChatView({
   } = useChat();
   const { live } = useLive();
   const dialog = useDialog();
+  useAutoRead(messages, activeChat?._id ? String(activeChat._id) : null, userId, messagesLoading);
   /* Reacting from a held (selected) message ends the selection, as it does on phones. */
   const react = useCallback(
     (message, emoji) => {
