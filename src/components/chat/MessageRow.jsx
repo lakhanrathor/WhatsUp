@@ -14,7 +14,7 @@ import { useCall } from "../../context/CallContext";
 import { isNativeApp } from "../../lib/google";
 import { tagPattern } from "../../lib/tags";
 import { parseSong, playSong, thumbOf } from "../../lib/music";
-import { canSpeak, speakMessage, useLanguageSettings, useTranslation } from "../../lib/language";
+import { canSpeak, speakable, speakMessage, useLanguageSettings, useTranslation } from "../../lib/language";
 import { canWatch, useSeenWatch } from "../../lib/seenWatch";
 import { useToast } from "../../context/ToastContext";
 
@@ -546,7 +546,7 @@ function MessageRow({
           )}
 
           <span className="bubble__meta">
-            {readable && readAloud !== "off" && canSpeak() && (
+            {readable && readAloud !== "off" && canSpeak() && speakable(shownText) && (
               <button
                 type="button"
                 className="bubble__listen"

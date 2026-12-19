@@ -163,7 +163,14 @@ export function useTranslation(message, enabled) {
 
 /* ---------------- read aloud ---------------- */
 
+// Emoji, skin tones, joiners and flags: voices read them out by name ("face with tears of joy").
+const EMOJI = /[\p{Extended_Pictographic}\p{Regional_Indicator}\u{1F3FB}-\u{1F3FF}‍️⃣]/gu;
+
+/** The text a voice should read: without emoji. Empty when there's nothing left to read. */
+export const speakable = (text) => (text || "").replace(EMOJI, " ").replace(/\s+/g, " ").trim();
+
 export async function speak(text, language) {
+  text = speakable(text);
   if (!text) return;
   if (hasNative()) {
     try {
@@ -199,10 +206,12 @@ const SCRIPTS = [
 
 /**
  * The voice to read a text with. Hinglish (Hindi typed in English letters, which
- * the detector reports as "hi-Latn") and other romanized Indian languages get the
- * Indian English voice: it says "kya haal hai" far better than a US voice does.
+ * the detector reports as "hi-Latn") gets the Hindi voice, which is trained on
+ * everyday Hindi mixed with English; the text itself is shown as typed. Other
+ * romanized languages get the Indian English voice.
  */
 export function voiceFor(text, detected) {
+  if (detected === "hi-Latn") return "hi-IN";
   if (detected && detected !== "und") return detected.endsWith("-Latn") ? "en-IN" : detected;
   const hit = SCRIPTS.find(([re]) => re.test(text || ""));
   return hit ? hit[1] : "";
