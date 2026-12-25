@@ -108,7 +108,7 @@ function audienceFor(chat, message) {
  * envelope — so nobody has to re-download a conversation just because one
  * message arrived.
  */
-function broadcastMessage(io, chat, message, sender, { push = true } = {}) {
+function broadcastMessage(io, chat, message, sender, { push = true, clientId } = {}) {
   if (!io) return;
 
   const audience = audienceFor(chat, message);
@@ -141,6 +141,7 @@ function broadcastMessage(io, chat, message, sender, { push = true } = {}) {
     attachmentSize: message.attachmentSize ?? null,
     attachmentKind: message.attachmentKind || null,
     callInfo: message.callInfo || null,
+    clientId,
   };
 
   if (message.encrypted) {

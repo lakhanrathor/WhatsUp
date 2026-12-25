@@ -260,6 +260,7 @@ router.post("/send-message", async (req, res) => {
       envelopes,
       cryptoVersion,
       replyTo,
+      clientId,
       forwarded,
     } = req.body;
 
@@ -398,7 +399,10 @@ router.post("/send-message", async (req, res) => {
 
     /* `chat` already holds the member ids the fan-out needs, so there is no
        second populated read here — only the sender is populated, above. */
-    broadcastMessage(req.app.get("io"), chat, created, created.senderId);
+    broadcastMessage(req.app.get("io"), chat, created, created.senderId, {
+      // Lets the sender's app swap its draft for this live copy (slow networks).
+      clientId: typeof clientId === "string" && clientId.length <= 64 ? clientId : undefined,
+    });
 
     // The sender gets their own envelope back so their copy renders immediately.
     return res.status(201).json(projectMessage(created, senderId));

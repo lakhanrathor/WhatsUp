@@ -140,6 +140,10 @@ export function ChatProvider({ children }) {
   const insertMessage = useCallback((message, { replyToId } = {}) => {
     setMessages((current) => {
       if (current.some((item) => sameId(item, message))) return current;
+      // The live copy of my own message beat the send reply: it replaces my draft.
+      if (message.clientId) {
+        current = current.filter((item) => !(item.pending && item.clientId === message.clientId));
+      }
 
       /* A realtime payload carries only the quoted message's id — resolve it
          against what's already on screen, which is where it almost always is. */
@@ -648,6 +652,7 @@ export function ChatProvider({ children }) {
          */
         pendingSeqRef.current += 1;
         const tempId = `pending:${pendingSeqRef.current}`;
+        const clientId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
         const stagedVisibility = visibility;
         const stagedReply = replyTarget;
         const stagedAttachment = standalone ? null : pendingAttachment;
@@ -660,6 +665,7 @@ export function ChatProvider({ children }) {
 
         insertMessage({
           _id: tempId,
+          clientId,
           chatId,
           senderId: {
             _id: userId,
@@ -729,6 +735,7 @@ export function ChatProvider({ children }) {
           saved = await chatApi.sendMessage({
             chatId,
             senderId: userId,
+            clientId,
             ...extras,
             ...body,
           });
@@ -1446,6 +1453,7 @@ export function ChatProvider({ children }) {
         attachmentKind: data.attachmentKind || null,
         /* A call record ("Missed voice call"), written by the server when a call ends. */
         callInfo: data.callInfo || null,
+        clientId: isMine ? data.clientId : undefined,
         /* An attachment is decrypted lazily, so the pieces needed to do it later
            have to survive on the message itself. */
         ciphertext: data.ciphertext,
