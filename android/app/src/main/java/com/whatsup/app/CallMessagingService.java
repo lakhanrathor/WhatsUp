@@ -1,5 +1,6 @@
 package com.whatsup.app;
 
+import android.net.Uri;
 import androidx.annotation.NonNull;
 import com.capacitorjs.plugins.pushnotifications.MessagingService;
 import com.google.firebase.messaging.RemoteMessage;
@@ -18,7 +19,10 @@ public class CallMessagingService extends MessagingService {
         String type = data.get("type");
 
         if ("call".equals(type)) {
-            IncomingCall.show(this, data.get("callId"), data.get("callerName"), data.get("chatId"), "video".equals(data.get("media")));
+            String callId = data.get("callId");
+            IncomingCall.show(this, callId, data.get("callerName"), data.get("chatId"), "video".equals(data.get("media")));
+            // Tell the caller it's ringing here (shows "Ringing…" instead of "Calling…"). Push threads may block.
+            if (callId != null) WhatsUpServer.post(this, "/api/calls/" + Uri.encode(callId) + "/ringing", null);
             return;
         }
         // Data-only message pushes (v1.0.6+ installs) carry a title; older-style ones go to the plugin.

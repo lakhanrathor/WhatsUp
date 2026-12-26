@@ -113,6 +113,14 @@ function declineFromNotification(io, callId, userId) {
   return true;
 }
 
+/** The callee's phone got the call push and is ringing (the app may be closed): the caller sees "Ringing…". */
+function ringingFromNotification(io, callId, userId) {
+  const call = active.get(String(callId));
+  if (!call || call.to !== userId || call.answered) return false;
+  io.to(userRoom(call.from)).emit("call:ringing", { callId: String(callId), from: userId });
+  return true;
+}
+
 /** A callee's app just connected (often because a call push woke it): hand over any call still ringing for them. */
 function redeliverRinging(socket) {
   const userId = socket.data.userId;
@@ -256,4 +264,4 @@ function registerCallHandlers(io, socket, onlineUsers) {
   });
 }
 
-module.exports = { registerCallHandlers, declineFromNotification, activeCalls: active };
+module.exports = { registerCallHandlers, declineFromNotification, ringingFromNotification, activeCalls: active };

@@ -26,7 +26,7 @@ const stickerRoutes = require("./routes/stickerRoutes");
 const musicRoutes = require("./routes/musicRoutes");
 
 const { userRoom } = require("./lib/realtime");
-const { registerCallHandlers, declineFromNotification } = require("./lib/calls");
+const { registerCallHandlers, declineFromNotification, ringingFromNotification } = require("./lib/calls");
 const { registerLiveHandlers } = require("./lib/live");
 const { registerMusicHandlers } = require("./lib/music");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
@@ -143,6 +143,11 @@ app.get("/api/app/config", (req, res) => {
 app.post("/api/calls/:callId/decline", requireAuth, (req, res) => {
   const declined = declineFromNotification(io, req.params.callId, req.userId);
   return res.status(declined ? 200 : 404).json({ ok: declined });
+});
+
+app.post("/api/calls/:callId/ringing", requireAuth, (req, res) => {
+  const ringing = ringingFromNotification(io, req.params.callId, req.userId);
+  return res.status(ringing ? 200 : 404).json({ ok: ringing });
 });
 
 /**
