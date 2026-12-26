@@ -18,6 +18,7 @@ import {
   tuneVideoSender,
 } from "../lib/webrtc";
 import { onCallAction, stopNativeRinging } from "../lib/callActions";
+import { startRingback } from "../lib/ringback";
 import { id } from "../lib/format";
 import { useAuth } from "./AuthContext";
 import { useSocket } from "./SocketContext";
@@ -756,6 +757,10 @@ export function CallProvider({ children }) {
     const timer = window.setInterval(tick, 1000);
     return () => window.clearInterval(timer);
   }, [call?.status, call?.startedAt]);
+
+  /* Caller hears a ringback tone until the call is answered, declined or given up. */
+  const waitingForAnswer = call?.status === "calling" || call?.status === "ringing";
+  useEffect(() => (waitingForAnswer ? startRingback() : undefined), [waitingForAnswer]);
 
   /* Closing the tab mid-call should hang up, not leave a ghost ringing. */
   useEffect(() => {
