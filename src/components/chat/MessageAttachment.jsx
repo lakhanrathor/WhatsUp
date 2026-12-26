@@ -25,6 +25,27 @@ export default function MessageAttachment({ message }) {
      local file to show, so only a document row needs a spinner here. */
   const pending = Boolean(message.pending);
 
+  const onSave = async (event) => {
+    event.stopPropagation();
+    const result = await save();
+    if (result?.problem) toast.error("Couldn't save it", result.problem);
+    else if (result?.folder) toast.success("Saved", `${name} is in ${result.folder}.`);
+  };
+
+  /* Photos and videos: a small button over the corner (the Gallery folder on a phone). */
+  const saveMedia = url && !pending && (
+    <button
+      type="button"
+      className="attach__save"
+      onClick={onSave}
+      disabled={saving}
+      aria-label={`Save ${name}`}
+      title="Save"
+    >
+      {saving ? <span className="spinner" /> : <Icon name="download" size={16} />}
+    </button>
+  );
+
   if (error) {
     return (
       <div className="attach attach--error" ref={ref}>
@@ -72,6 +93,7 @@ export default function MessageAttachment({ message }) {
           </div>
         )}
         {pending && <span className="attach__uploading">Uploading…</span>}
+        {saveMedia}
       </div>
     );
   }
@@ -87,6 +109,7 @@ export default function MessageAttachment({ message }) {
           </div>
         )}
         {pending && <span className="attach__uploading">Uploading…</span>}
+        {saveMedia}
       </div>
     );
   }
@@ -121,12 +144,7 @@ export default function MessageAttachment({ message }) {
         <button
           type="button"
           className="attach__action"
-          onClick={async (event) => {
-            event.stopPropagation();
-            const result = await save();
-            if (result?.problem) toast.error("Couldn't save it", result.problem);
-            else if (result?.folder) toast.success("Saved", `${name} is in ${result.folder}.`);
-          }}
+          onClick={onSave}
           disabled={opening || saving || pending}
           aria-label={`Save ${name}`}
           title="Save"
