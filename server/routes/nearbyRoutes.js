@@ -7,6 +7,9 @@ const NearbyRequest = require("../models/NearbyRequest");
 const User = require("../models/User");
 const { emitToUsers } = require("../lib/realtime");
 const { pushNearbyRequest } = require("../lib/push");
+const {
+  ACTIVITIES, MAX_KM, normalize, isLat, isLng, roundedMeters, distanceMeters, CARD_FIELDS, card, resultOf, announce, retract,
+} = require("../lib/nearby");
 
 const router = express.Router();
 
@@ -17,39 +20,9 @@ const router = express.Router();
  * Searches get a rounded distance ("about 600 m"), never coordinates.
  */
 
-/** Suggestions, so "cricket", "Cricket" and "crikcet" all match. Anything else may be typed too. */
-const ACTIVITIES = [
-  "Cricket", "Football", "Badminton", "Volleyball", "Gym", "Running", "Study partner",
-  "Puncture", "Mechanic", "Key maker", "Electrician", "Plumber", "Tailor",
-  "Sabzi", "Fruits", "Chai", "Pharmacy", "Photocopy", "Tiffin",
-];
-const ALIASES = {
-  crikcet: "cricket", crickt: "cricket", criket: "cricket",
-  puncher: "puncture", punchar: "puncture", "puncture repair": "puncture", tyre: "puncture", tire: "puncture",
-  mechanics: "mechanic", mistri: "mechanic", garage: "mechanic",
-  sabji: "sabzi", sabjiwala: "sabzi", sabziwala: "sabzi", vegetables: "sabzi", vegetable: "sabzi",
-  "medical store": "pharmacy", chemist: "pharmacy", medical: "pharmacy",
-  xerox: "photocopy", "key duplicate": "key maker", keymaker: "key maker",
-};
-
-/** "  Puncher " → "puncture". Null when it isn't usable text. */
-function normalize(activity) {
-  if (typeof activity !== "string") return null;
-  const text = activity.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N} &'-]/gu, " ").replace(/\s+/g, " ").trim();
-  if (text.length < 2 || text.length > 40) return null;
-  return ALIASES[text] || text;
-}
-
 const DURATIONS = [30, 60, 120]; // minutes; null = until I turn it off
-const MAX_KM = 10;
 const DEFAULT_KM = 3;
-
-const isLat = (v) => typeof v === "number" && Number.isFinite(v) && v >= -90 && v <= 90;
-const isLng = (v) => typeof v === "number" && Number.isFinite(v) && v >= -180 && v <= 180;
 const text = (v, max) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
-
-/** Distance shown to others: whole 100 m steps, never less than 100 m, so nobody can be pinpointed. */
-const roundedMeters = (meters) => Math.max(100, Math.round(meters / 100) * 100);
 
 /** A per-user "at most N a minute" check. */
 function limiter(perMinute) {
@@ -66,19 +39,7 @@ function limiter(perMinute) {
 const allowed = limiter(30);
 const requestAllowed = limiter(5); // nobody gets spammed with requests
 
-/** Metres between two [lng, lat] points (haversine). */
-function distanceMeters([lng1, lat1], [lng2, lat2]) {
-  const rad = Math.PI / 180;
-  const a =
-    Math.sin(((lat2 - lat1) * rad) / 2) ** 2 +
-    Math.cos(lat1 * rad) * Math.cos(lat2 * rad) * Math.sin(((lng2 - lng1) * rad) / 2) ** 2;
-  return 2 * 6371000 * Math.asin(Math.sqrt(a));
-}
-
 const REQUEST_MS = 2 * 60 * 1000;
-const CARD_FIELDS = "username about profilePic publicKey";
-const card = (user) =>
-  user && { _id: user._id, username: user.username, about: user.about, profilePic: user.profilePic, publicKey: user.publicKey };
 
 const mine = (presence) =>
   presence && {
@@ -118,6 +79,7 @@ router.post("/live", requireAuth, async (req, res) => {
     return res.status(400).json({ message: "Players needed must be between 0 and 30." });
   }
 
+  const previous = await Presence.findOne({ userId: req.userId }).select("activity").lean();
   const presence = await Presence.findOneAndUpdate(
     { userId: req.userId },
     {
@@ -132,12 +94,16 @@ router.post("/live", requireAuth, async (req, res) => {
     },
     { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
   ).lean();
+  const io = req.app.get("io");
+  if (previous && previous.activity !== activity) retract(io, req.userId, previous.activity);
+  announce(io, presence).catch(() => {});
   res.json({ live: mine(presence) });
 });
 
 /** Go offline. */
 router.delete("/live", requireAuth, async (req, res) => {
-  await Presence.deleteOne({ userId: req.userId });
+  const gone = await Presence.findOneAndDelete({ userId: req.userId }).select("activity").lean();
+  if (gone) retract(req.app.get("io"), req.userId, gone.activity);
   res.json({ live: null });
 });
 
@@ -168,24 +134,7 @@ router.get("/search", requireAuth, async (req, res) => {
     { $unwind: "$user" },
   ]);
 
-  res.json(
-    found.map((p) => ({
-      user: {
-        _id: p.user._id,
-        username: p.user.username,
-        about: p.user.about,
-        profilePic: p.user.profilePic,
-        publicKey: p.user.publicKey,
-      },
-      activity: p.activity,
-      kind: p.kind,
-      description: p.description,
-      phone: p.phone,
-      needPlayers: p.needPlayers,
-      expiresAt: p.expiresAt,
-      meters: roundedMeters(p.meters),
-    }))
-  );
+  res.json(found.map((p) => resultOf(p, p.user, p.meters)));
 });
 
 /* ------------------------------ requests ------------------------------ */

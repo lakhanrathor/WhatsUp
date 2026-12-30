@@ -30,6 +30,7 @@ const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification, ringingFromNotification } = require("./lib/calls");
 const { registerLiveHandlers } = require("./lib/live");
 const { registerMusicHandlers } = require("./lib/music");
+const { registerNearbyHandlers } = require("./lib/nearby");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 const { runMigrations } = require("./lib/migrations");
 const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
@@ -579,6 +580,7 @@ io.on("connection", (socket) => {
   registerCallHandlers(io, socket, onlineUsers);
   registerLiveHandlers(io, socket, onlineUsers);
   registerMusicHandlers(io, socket, onlineUsers);
+  registerNearbyHandlers(io, socket);
 });
 
 /* --------------------- Scheduled message dispatcher --------------------- */

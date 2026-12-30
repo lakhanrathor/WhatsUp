@@ -70,6 +70,41 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     onClose();
   };
 
+  /* While results are showing, the server tells us who goes live or offline for
+     this activity around here, so the list stays current without searching again. */
+  const watching = open && view === "search" && search.status === "done";
+  useEffect(() => {
+    if (!socket || !watching) return undefined;
+    const query = { activity: search.activity, ...search.position, km: search.km };
+    const watch = () => socket.emit("nearby:watch", query);
+    const onAppeared = (item) =>
+      setSearch((s) => ({
+        ...s,
+        results: [...s.results.filter((r) => String(r.user._id) !== String(item.user._id)), item].sort((a, b) => a.meters - b.meters),
+      }));
+    const onGone = ({ userId }) =>
+      setSearch((s) => ({ ...s, results: s.results.filter((r) => String(r.user._id) !== String(userId)) }));
+    watch();
+    socket.on("connect", watch); // watching is forgotten when the connection drops
+    socket.on("nearby:appeared", onAppeared);
+    socket.on("nearby:gone", onGone);
+    return () => {
+      socket.emit("nearby:unwatch");
+      socket.off("connect", watch);
+      socket.off("nearby:appeared", onAppeared);
+      socket.off("nearby:gone", onGone);
+    };
+  }, [socket, watching, search.activity, search.position, search.km]);
+
+  // People whose time ran out drop off the list (the server forgets them silently).
+  const [, setNow] = useState(0);
+  useEffect(() => {
+    if (!watching) return undefined;
+    const timer = window.setInterval(() => setNow(Date.now()), 30000);
+    return () => window.clearInterval(timer);
+  }, [watching]);
+  const shown = search.results.filter((r) => !r.expiresAt || new Date(r.expiresAt) > Date.now());
+
   const runSearch = async (activity, within = km) => {
     const what = (activity ?? query).trim();
     if (what.length < 2) return;
@@ -79,7 +114,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     try {
       const position = await currentPosition();
       const results = await nearbyApi.search({ activity: what, ...position, km: within });
-      setSearch({ status: "done", results, error: "", activity: what });
+      setSearch({ status: "done", results, error: "", activity: what, position, km: within });
     } catch (error) {
       setSearch({ status: "error", results: [], error: error.message, activity: what });
     }
@@ -301,7 +336,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             </div>
           )}
 
-          {search.status === "done" && search.results.length === 0 && (
+          {search.status === "done" && shown.length === 0 && (
             <div className="empty-state">
               <span className="empty-state__icon"><Icon name="nearby" size={20} /></span>
               <span className="empty-state__title">Nobody nearby right now</span>
@@ -333,7 +368,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             </div>
           )}
 
-          {search.results.map((item) => (
+          {shown.map((item) => (
             <UserRow
               key={item.user._id}
               user={item.user}
@@ -372,7 +407,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             />
           ))}
 
-          {search.status === "done" && search.results.length > 0 && (
+          {search.status === "done" && shown.length > 0 && (
             <button type="button" className="btn btn--ghost btn--sm nearby-golive-link" onClick={() => setView("golive")}>
               Go live for {titleCase(search.activity)} too
             </button>
