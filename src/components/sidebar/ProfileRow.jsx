@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from "../ui/Menu";
 import ProfileModal from "../modals/ProfileModal";
+import NearbyModal from "../nearby/NearbyModal";
+import { nearbyApi, titleCase } from "../../lib/nearby";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
 import { useSocket } from "../../context/SocketContext";
@@ -16,6 +18,12 @@ export default function ProfileRow({ onOpenSettings }) {
 
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [nearbyOpen, setNearbyOpen] = useState(false);
+  const [live, setLive] = useState(null); // what I'm live for on Nearby, if anything
+
+  useEffect(() => {
+    nearbyApi.mine().then(({ live: mine }) => setLive(mine)).catch(() => {});
+  }, []);
 
   const confirmLogout = async () => {
     setMenuOpen(false);
@@ -54,6 +62,17 @@ export default function ProfileRow({ onOpenSettings }) {
           {connected ? "Online" : "Reconnecting…"}
         </span>
       </div>
+
+      <button
+        type="button"
+        className="icon-btn nearby-btn"
+        onClick={() => setNearbyOpen(true)}
+        aria-label={live ? `Nearby: you're live for ${titleCase(live.activity)}` : "Nearby"}
+        title={live ? `Live for ${titleCase(live.activity)}` : "Nearby"}
+      >
+        <Icon name="nearby" size={18} />
+        {live && <span className="nearby-btn__dot" />}
+      </button>
 
       <button
         type="button"
@@ -101,6 +120,7 @@ export default function ProfileRow({ onOpenSettings }) {
       </div>
 
       <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
+      <NearbyModal open={nearbyOpen} onClose={() => setNearbyOpen(false)} live={live} onLiveChange={setLive} />
     </div>
   );
 }

@@ -1078,3 +1078,117 @@ button.user-row:active {
   animation: pop-in var(--dur-fast) var(--ease-spring);
   transform-origin: top left;
 }
+
+/* ---- Nearby -------------------------------------------------------------- */
+.nearby-btn {
+  position: relative;
+}
+
+.nearby-btn__dot {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--success-500);
+  box-shadow: 0 0 0 2px var(--surface);
+}
+
+.nearby-live {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: color-mix(in srgb, var(--success-500) 12%, transparent);
+  font-size: var(--text-sm);
+}
+
+.nearby-live__dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: var(--r-full);
+  background: var(--success-500);
+}
+
+.nearby-live__text {
+  flex: 1;
+  min-width: 0;
+}
+
+.nearby-chips {
+  display: flex;
+  gap: 6px;
+  margin-top: 10px;
+  overflow-x: auto;
+  padding-bottom: 4px;
+  scrollbar-width: none;
+}
+
+.nearby-chip {
+  flex: none;
+  padding: 0 12px;
+  cursor: pointer;
+  color: var(--text-2);
+}
+
+.nearby-chip--active {
+  background: var(--brand-500);
+  border-color: var(--brand-500);
+  color: #fff;
+}
+
+.nearby-form {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 0 4px;
+}
+
+.nearby-more {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  color: var(--text-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.nearby-more__fields {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.nearby-form__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.nearby-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.nearby-golive-link {
+  align-self: center;
+  margin: 8px auto 0;
+}
+
+.nearby-distance {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.nearby-distance .field__label {
+  margin: 0;
+  flex: none;
+}

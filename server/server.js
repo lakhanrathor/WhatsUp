@@ -24,6 +24,7 @@ const threadRoutes = require("./routes/threadRoutes");
 const scheduledMessageRoutes = require("./routes/scheduledMessageRoutes");
 const stickerRoutes = require("./routes/stickerRoutes");
 const musicRoutes = require("./routes/musicRoutes");
+const nearbyRoutes = require("./routes/nearbyRoutes");
 
 const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification, ringingFromNotification } = require("./lib/calls");
@@ -119,6 +120,7 @@ app.use("/api/thread", threadRoutes);
 app.use("/api/scheduled", scheduledMessageRoutes);
 app.use("/api/stickers", stickerRoutes);
 app.use("/api/music", musicRoutes);
+app.use("/api/nearby", nearbyRoutes);
 
 /**
  * Newest Android app release, for the in-app "Update available" prompt.

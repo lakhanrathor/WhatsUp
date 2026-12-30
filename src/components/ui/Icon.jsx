@@ -134,6 +134,12 @@ const paths = {
     </>
   ),
   moon: <path d="M20.8 13.3A8.6 8.6 0 1 1 10.7 3.2a6.9 6.9 0 0 0 10.1 10.1Z" />,
+  /* The 📍 emoji itself (in colour), as chosen for Nearby. */
+  nearby: (
+    <text x="12" y="12" textAnchor="middle" dominantBaseline="central" fontSize="19" stroke="none" fill="currentColor">
+      📍
+    </text>
+  ),
   camera: (
     <>
       <path d="M21.5 19a2 2 0 0 1-2 2h-15a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2h2.8l1.5-2.5h6.4L16.7 7h2.8a2 2 0 0 1 2 2Z" />
