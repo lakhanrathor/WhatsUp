@@ -68,6 +68,22 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     return () => socket.off("nearby:request-update", onUpdate);
   }, [socket]);
 
+  // Every time the screen opens it starts fresh (no old search, form or messages).
+  const IDLE = { status: "idle", results: [], error: "", activity: "" };
+  useEffect(() => {
+    if (!open) return;
+    setQuery("");
+    setSearch(IDLE);
+    setView("search");
+    setNotice("");
+    setInfo("");
+    setMore(false);
+    setLater(false);
+    setLaterAt("");
+    setDetails({ description: "", needPlayers: "", phone: "" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
   useEffect(() => {
     if (!open || activities.length) return;
     nearbyApi.activities().then(setActivities).catch(() => {});
@@ -300,7 +316,11 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             value={query}
             maxLength={40}
             placeholder={view === "search" ? "What do you need? (cricket, puncture…)" : "What are you available for?"}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              // Clearing the box clears the results too.
+              if (!event.target.value.trim() && view === "search") setSearch(IDLE);
+            }}
             enterKeyHint={view === "search" ? "search" : "done"}
           />
         </form>
