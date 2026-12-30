@@ -16,6 +16,12 @@ new mongoose.Schema({
         default:null
     },
 
+    /** Nearby: checked in person by the app's admin, shown as a "Verified" badge. */
+    nearbyVerified:{
+        type:Boolean,
+        default:false
+    },
+
     /** Short status shown under the name, like WhatsApp's About. */
     about:{
         type:String,

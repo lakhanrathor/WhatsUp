@@ -14,6 +14,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(FilesPlugin.class);
         registerPlugin(GoogleSignInPlugin.class);
         registerPlugin(LanguagePlugin.class);
+        registerPlugin(GeofencePlugin.class);
         super.onCreate(savedInstanceState);
         EdgeToEdge.enable(this);
         handleCallIntent(getIntent());

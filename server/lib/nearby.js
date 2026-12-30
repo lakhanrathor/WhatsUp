@@ -52,9 +52,16 @@ function distanceMeters([lng1, lat1], [lng2, lat2]) {
   return 2 * 6371000 * Math.asin(Math.sqrt(a));
 }
 
-const CARD_FIELDS = "username about profilePic publicKey";
+const CARD_FIELDS = "username about profilePic publicKey nearbyVerified";
 const card = (user) =>
-  user && { _id: user._id, username: user.username, about: user.about, profilePic: user.profilePic, publicKey: user.publicKey };
+  user && {
+    _id: user._id,
+    username: user.username,
+    about: user.about,
+    profilePic: user.profilePic,
+    publicKey: user.publicKey,
+    verified: Boolean(user.nearbyVerified),
+  };
 
 /** One search result, as both the search route and live updates send it. */
 const resultOf = (presence, user, meters) => ({
@@ -65,6 +72,7 @@ const resultOf = (presence, user, meters) => ({
   phone: presence.phone,
   needPlayers: presence.needPlayers,
   expiresAt: presence.expiresAt,
+  startsAt: presence.startsAt || null,
   meters: roundedMeters(meters),
 });
 
@@ -105,6 +113,49 @@ function retract(io, userId, activity) {
   }
 }
 
+/* ------------------------------ going offline ------------------------------ */
+
+/**
+ * Take someone offline for a reason, tell watchers they're gone and tell the
+ * person why ("you left the area", "closing time", "reported"…).
+ * reason: "left" | "time" | "closed" | "silent" | "reported" | "admin"
+ */
+async function takeOffline(io, presence, reason) {
+  const removed = await Presence.findOneAndDelete({ _id: presence._id }).lean();
+  if (!removed) return false; // already gone
+  retract(io, removed.userId, removed.activity);
+  emitToUsers(io, [removed.userId], "nearby:offline", { reason, activity: removed.activity });
+  return true;
+}
+
+/** A phone that hasn't checked in for this long is taken offline ("until I turn it off" included). */
+const SILENT_MS = 12 * 60 * 60 * 1000;
+
+/**
+ * Runs every minute: time's up (or closing time) and phones gone silent go
+ * offline, with everyone's lists updated. MongoDB's TTL clean-up stays as the
+ * backstop, but it is silent and can be a minute late.
+ */
+async function sweep(io) {
+  const now = new Date();
+  const silentSince = new Date(now - SILENT_MS);
+  const due = await Presence.find({
+    $or: [
+      { expiresAt: { $ne: null, $lte: now } },
+      // A game planned for later counts as silent only from its start time.
+      { lastSeenAt: { $lt: silentSince }, $or: [{ startsAt: null }, { startsAt: { $lt: silentSince } }] },
+    ],
+  })
+    .limit(200)
+    .lean();
+  for (const presence of due) {
+    const timeUp = presence.expiresAt && presence.expiresAt <= now;
+    // eslint-disable-next-line no-await-in-loop
+    await takeOffline(io, presence, timeUp ? (presence.kind === "shop" ? "closed" : "time") : "silent");
+  }
+  return due.length;
+}
+
 /* ------------------------------ auto-match ------------------------------ */
 
 const MATCH_KM = 3;
@@ -129,11 +180,12 @@ function mayMatch(a, b, activity) {
  * same thing ("Amit is also looking for cricket, 800 m away"). Shops don't match.
  */
 async function autoMatch(io, presence) {
-  if (presence.kind !== "person") return 0;
+  if (presence.kind !== "person" || presence.startsAt) return 0; // planned games aren't happening yet
   const others = await Presence.find({
     activity: presence.activity,
     kind: "person",
     userId: { $ne: presence.userId },
+    startsAt: null,
     $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
     location: { $nearSphere: { $geometry: presence.location, $maxDistance: MATCH_KM * 1000 } },
   })
@@ -156,6 +208,9 @@ async function autoMatch(io, presence) {
 }
 
 module.exports = {
+  takeOffline,
+  sweep,
+  SILENT_MS,
   autoMatch,
   ACTIVITIES,
   MAX_KM,

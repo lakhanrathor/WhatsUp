@@ -1218,3 +1218,40 @@ button.user-row:active {
   color: var(--danger-400);
   font-size: var(--text-sm);
 }
+
+.nearby-notice--info {
+  background: color-mix(in srgb, var(--success-500) 12%, transparent);
+  color: var(--success-600);
+}
+
+.nearby-inline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.nearby-inline .field__label {
+  margin: 0;
+}
+
+.nearby-time {
+  width: auto;
+  flex: 1;
+  min-width: 140px;
+}
+
+.nearby-admin-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 0 8px;
+}
+
+/* Nearby rows carry distance, open-until / planned time and badges: allow two lines. */
+.nearby-results .user-row__meta {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}

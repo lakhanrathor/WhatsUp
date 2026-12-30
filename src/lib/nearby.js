@@ -12,7 +12,37 @@ export const nearbyApi = {
   incoming: () => api.get("/nearby/requests/incoming"),
   accept: (requestId) => api.post(`/nearby/requests/${requestId}/accept`),
   decline: (requestId) => api.post(`/nearby/requests/${requestId}/decline`),
+  heartbeat: (position) => api.post("/nearby/heartbeat", position || {}),
+  report: (userId) => api.post("/nearby/report", { userId }),
+  adminMe: () => api.get("/nearby/admin/me"),
+  adminReports: () => api.get("/nearby/admin/reports"),
+  adminOffline: (userId) => api.post(`/nearby/admin/offline/${userId}`),
+  adminVerify: (userId, verified) => api.post(`/nearby/admin/verify/${userId}`, { verified }),
 };
+
+/** Why Nearby took you offline, in words. */
+export const OFFLINE_REASON = {
+  left: "You left the area, so you're no longer live on Nearby.",
+  time: "Your time on Nearby is up.",
+  closed: "It's closing time, so your shop is no longer live on Nearby.",
+  silent: "Your phone hadn't checked in for a long time, so you're no longer live on Nearby.",
+  reported: "People nearby reported you weren't there, so you're no longer live on Nearby.",
+  admin: "WhatsNew took your Nearby listing offline.",
+};
+
+/** The next time the clock shows "HH:MM" (today, or tomorrow if that's passed), as ISO. */
+export function nextClockTime(hhmm) {
+  const [h, m] = String(hhmm).split(":").map(Number);
+  if (!Number.isInteger(h) || !Number.isInteger(m)) return null;
+  const at = new Date();
+  at.setHours(h, m, 0, 0);
+  if (at <= new Date()) at.setDate(at.getDate() + 1);
+  return at.toISOString();
+}
+
+/** "Sun 7:00 am" */
+export const shortWhen = (date) =>
+  new Date(date).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
 
 /** The phone's position. In the app, Android asks for permission the first time (v1.0.14+). */
 export function currentPosition() {
@@ -39,6 +69,10 @@ export function currentPosition() {
 /** "600 m" / "1.2 km" */
 export const formatDistance = (meters) =>
   meters < 1000 ? `${meters} m` : `${(meters / 1000).toFixed(meters < 10000 ? 1 : 0)} km`;
+
+/** "planned Sun 7:00 am" for later games, else "until 7:40 pm" / "until turned off". */
+export const whenLive = (item) =>
+  item.startsAt && new Date(item.startsAt) > Date.now() ? `planned ${shortWhen(item.startsAt)}` : liveUntil(item.expiresAt);
 
 /** "until 7:40 pm", or "until turned off". */
 export const liveUntil = (expiresAt) =>

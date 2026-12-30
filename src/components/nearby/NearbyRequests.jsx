@@ -14,7 +14,7 @@ import { currentPosition, formatDistance, nearbyApi, titleCase } from "../../lib
  */
 export default function NearbyRequests() {
   const { socket } = useSocket();
-  const { startDraftChat } = useChat();
+  const { startDraftChat, openChat } = useChat();
   const toast = useToast();
 
   const [queue, setQueue] = useState([]); // incoming requests, oldest first
@@ -47,7 +47,8 @@ export default function NearbyRequests() {
           text: `Tap to message them about ${titleCase(update.activity)}.`,
           tone: "success",
           duration: 10000,
-          onClick: () => startDraftChat(update.by),
+          // Group game: they added me to its group chat.
+          onClick: () => (update.chatId ? openChat({ _id: update.chatId }) : startDraftChat(update.by)),
         });
       } else if (update.status === "declined") {
         toast.info(`${name} can't make it`, "Try someone else nearby.");
@@ -81,7 +82,7 @@ export default function NearbyRequests() {
       socket.off("nearby:request", onRequest);
       socket.off("nearby:request-update", onUpdate);
     };
-  }, [socket, add, toast, startDraftChat]);
+  }, [socket, add, toast, startDraftChat, openChat]);
 
   const current = queue[0];
   const secondsLeft = current ? Math.max(0, Math.round((new Date(current.expiresAt) - Date.now()) / 1000)) : 0;
@@ -101,8 +102,9 @@ export default function NearbyRequests() {
     setBusy(true);
     try {
       if (accept) {
-        const { from } = await nearbyApi.accept(current._id);
-        startDraftChat(from);
+        const { from, chatId } = await nearbyApi.accept(current._id);
+        if (chatId) openChat({ _id: chatId }); // group game: everyone accepted is in one group
+        else startDraftChat(from);
       } else {
         await nearbyApi.decline(current._id);
       }

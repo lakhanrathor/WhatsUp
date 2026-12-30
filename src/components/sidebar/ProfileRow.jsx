@@ -4,7 +4,9 @@ import Icon from "../ui/Icon";
 import Menu, { MenuItem, MenuLabel, MenuSeparator } from "../ui/Menu";
 import ProfileModal from "../modals/ProfileModal";
 import NearbyModal from "../nearby/NearbyModal";
-import { nearbyApi, titleCase } from "../../lib/nearby";
+import { OFFLINE_REASON, currentPosition, nearbyApi, titleCase } from "../../lib/nearby";
+import { stopWatchingLeaving, watchLeaving } from "../../lib/geofence";
+import { useToast } from "../../context/ToastContext";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
 import { useSocket } from "../../context/SocketContext";
@@ -12,7 +14,8 @@ import { useTheme } from "../../context/ThemeContext";
 
 export default function ProfileRow({ onOpenSettings }) {
   const { user, logout } = useAuth();
-  const { connected } = useSocket();
+  const { connected, socket } = useSocket();
+  const toast = useToast();
   const { theme, toggle } = useTheme();
   const dialog = useDialog();
 
@@ -24,6 +27,41 @@ export default function ProfileRow({ onOpenSettings }) {
   useEffect(() => {
     nearbyApi.mine().then(({ live: mine }) => setLive(mine)).catch(() => {});
   }, []);
+
+  // Nearby took me offline (left the area, time up, closing time, reported…): say why.
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onOffline = ({ reason }) => {
+      setLive(null);
+      toast.info("You're offline on Nearby", OFFLINE_REASON[reason] || "");
+    };
+    socket.on("nearby:offline", onOffline);
+    return () => socket.off("nearby:offline", onOffline);
+  }, [socket, toast]);
+
+  // While live: check in every 2 minutes with where the phone is (leaving the area takes me offline),
+  // and on the Android app let the phone watch for leaving even when the app is closed.
+  const liveKey = live ? `${live.activity}|${live.point}|${live.radius}` : "";
+  useEffect(() => {
+    if (!live) {
+      stopWatchingLeaving();
+      return undefined;
+    }
+    watchLeaving(live.point, live.radius, live.kind === "shop");
+    let stopped = false;
+    const checkIn = async () => {
+      const position = await currentPosition().catch(() => null);
+      if (stopped) return;
+      const { live: still } = await nearbyApi.heartbeat(position).catch(() => ({ live: live }));
+      if (!stopped && !still) setLive(null);
+    };
+    const timer = window.setInterval(checkIn, 2 * 60 * 1000);
+    return () => {
+      stopped = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveKey]);
 
   const confirmLogout = async () => {
     setMenuOpen(false);

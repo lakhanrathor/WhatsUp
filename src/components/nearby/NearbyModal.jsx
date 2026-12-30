@@ -4,7 +4,9 @@ import Icon from "../ui/Icon";
 import UserRow from "../ui/UserRow";
 import { useChat } from "../../context/ChatContext";
 import { useSocket } from "../../context/SocketContext";
-import { currentPosition, formatDistance, liveUntil, nearbyApi, titleCase } from "../../lib/nearby";
+import {
+  currentPosition, formatDistance, liveUntil, nearbyApi, nextClockTime, titleCase, whenLive,
+} from "../../lib/nearby";
 
 const REQUEST_LABEL = {
   none: "Request",
@@ -28,14 +30,15 @@ const DURATIONS = [
  * and if nobody is, go live yourself so others find you.
  */
 export default function NearbyModal({ open, onClose, live, onLiveChange }) {
-  const { startDraftChat } = useChat();
+  const { startDraftChat, openChat } = useChat();
   // Errors are shown here, not as toasts: toasts sit under dialogs on purpose.
   const [notice, setNotice] = useState("");
+  const [info, setInfo] = useState("");
 
   const [activities, setActivities] = useState([]);
   const [query, setQuery] = useState("");
   const [search, setSearch] = useState({ status: "idle", results: [], error: "", activity: "" });
-  const [view, setView] = useState("search"); // "search" | "golive"
+  const [view, setView] = useState("search"); // "search" | "golive" | "admin"
   const [km, setKm] = useState(() => {
     const saved = Number(localStorage.getItem("whatsup:nearbyKm"));
     return DISTANCES.includes(saved) ? saved : 3;
@@ -45,15 +48,21 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   const [minutes, setMinutes] = useState(() => (localStorage.getItem("whatsup:nearbyMinutes") === "off" ? null : 60));
   const [more, setMore] = useState(false);
   const [details, setDetails] = useState({ description: "", needPlayers: "", phone: "" });
+  const [closeTime, setCloseTime] = useState(() => localStorage.getItem("whatsup:nearbyClose") || ""); // shops, "21:00"
+  const [later, setLater] = useState(false); // people: plan for later
+  const [laterAt, setLaterAt] = useState(""); // datetime-local value
   const [busy, setBusy] = useState(false);
 
   // Requests I've sent from this screen: userId → "sending" | "pending" | "accepted" | "declined" | "expired"
   const [sent, setSent] = useState({});
+  const [chatIds, setChatIds] = useState({}); // userId → group chat they put me in (group games)
   const { socket } = useSocket();
   useEffect(() => {
     if (!socket) return undefined;
     const onUpdate = (update) => {
-      if (update.by?._id) setSent((s) => ({ ...s, [update.by._id]: update.status }));
+      if (!update.by?._id) return;
+      setSent((s) => ({ ...s, [update.by._id]: update.status }));
+      if (update.chatId) setChatIds((c) => ({ ...c, [update.by._id]: update.chatId }));
     };
     socket.on("nearby:request-update", onUpdate);
     return () => socket.off("nearby:request-update", onUpdate);
@@ -64,9 +73,45 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     nearbyApi.activities().then(setActivities).catch(() => {});
   }, [open, activities.length]);
 
+  // The app owner's tools (reports, take offline, Verified badge).
+  const [admin, setAdmin] = useState(false);
+  const [reports, setReports] = useState({ status: "idle", list: [] });
+  useEffect(() => {
+    if (open) nearbyApi.adminMe().then(({ admin: yes }) => setAdmin(yes)).catch(() => {});
+  }, [open]);
+  const loadReports = async () => {
+    setView("admin");
+    setReports({ status: "loading", list: [] });
+    try {
+      setReports({ status: "done", list: await nearbyApi.adminReports() });
+    } catch (error) {
+      setReports({ status: "error", list: [] });
+      setNotice(error.message);
+    }
+  };
+  const setVerified = async (user, verified) => {
+    try {
+      await nearbyApi.adminVerify(user._id, verified);
+      const mark = (u) => (String(u._id) === String(user._id) ? { ...u, verified } : u);
+      setSearch((s) => ({ ...s, results: s.results.map((r) => ({ ...r, user: mark(r.user) })) }));
+      setReports((r) => ({ ...r, list: r.list.map((item) => ({ ...item, user: mark(item.user) })) }));
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+  const adminOffline = async (user) => {
+    try {
+      await nearbyApi.adminOffline(user._id);
+      setReports((r) => ({ ...r, list: r.list.map((item) => (String(item.user._id) === String(user._id) ? { ...item, live: false } : item)) }));
+    } catch (error) {
+      setNotice(error.message);
+    }
+  };
+
   const close = () => {
     setView("search");
     setNotice("");
+    setInfo("");
     onClose();
   };
 
@@ -132,6 +177,10 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
       setNotice("What are you available for? Type or pick something, like Cricket or Puncture.");
       return;
     }
+    if (minutes !== null && later && !laterAt) {
+      setNotice("Pick the day and time you'll play.");
+      return;
+    }
     setBusy(true);
     setNotice("");
     try {
@@ -143,8 +192,11 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
         description: details.description,
         needPlayers: Number(details.needPlayers) || 0,
         phone: details.phone,
+        closeAt: minutes === null && closeTime ? nextClockTime(closeTime) : undefined,
+        startsAt: minutes !== null && later ? new Date(laterAt).toISOString() : undefined,
       });
       localStorage.setItem("whatsup:nearbyMinutes", minutes === null ? "off" : String(minutes));
+      localStorage.setItem("whatsup:nearbyClose", closeTime);
       onLiveChange(next);
       // Show who's already live nearby for the same thing (shops don't need this).
       if (next.kind === "person") runSearch(titleCase(next.activity));
@@ -186,8 +238,21 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   };
 
   const message = (person) => {
-    startDraftChat(person);
+    if (chatIds[person._id]) openChat({ _id: chatIds[person._id] }); // group game they added me to
+    else startDraftChat(person);
     close();
+  };
+
+  /** "Not there / was closed": it leaves my list; three reports in a day take it offline. */
+  const report = async (person) => {
+    setNotice("");
+    try {
+      const { removed } = await nearbyApi.report(person._id);
+      setSearch((s) => ({ ...s, results: s.results.filter((r) => String(r.user._id) !== String(person._id)) }));
+      setInfo(removed ? `Thanks. ${person.username} has been taken offline.` : `Thanks for telling us about ${person.username}.`);
+    } catch (error) {
+      setNotice(`Couldn't report. ${error.message}`);
+    }
   };
 
   return (
@@ -196,11 +261,18 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
         <div className="nearby-live">
           <span className="nearby-live__dot" />
           <span className="nearby-live__text">
-            You're live for <strong>{titleCase(live.activity)}</strong>, {liveUntil(live.expiresAt)}
+            You're live for <strong>{titleCase(live.activity)}</strong>, {whenLive(live)}
           </span>
           <button type="button" className="btn btn--secondary btn--sm" onClick={goOffline} disabled={busy}>
             Go offline
           </button>
+        </div>
+      )}
+
+      {info && !notice && (
+        <div className="nearby-notice nearby-notice--info" role="status">
+          <Icon name="check" size={15} />
+          <span>{info}</span>
         </div>
       )}
 
@@ -264,7 +336,35 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
         )}
       </div>
 
-      {view === "golive" ? (
+      {view === "admin" ? (
+        <div className="user-list user-list--scroll nearby-results" style={{ paddingBottom: 8 }}>
+          <div className="nearby-admin-head">
+            <span className="field__label">Reported in the last day</span>
+            <button type="button" className="btn btn--ghost btn--sm" onClick={() => setView("search")}>Back</button>
+          </div>
+          {reports.status === "loading" && <div className="empty-state"><span className="spinner" /></div>}
+          {reports.status === "done" && reports.list.length === 0 && (
+            <div className="empty-state"><span className="empty-state__text">No reports. All good.</span></div>
+          )}
+          {reports.list.map((item) => (
+            <UserRow
+              key={item.user._id}
+              user={item.user}
+              subtitle={`${item.reports} report${item.reports === 1 ? "" : "s"} · ${titleCase(item.activity || "")} · ${item.live ? "live now" : "offline"}${item.user.verified ? " · ✓ Verified" : ""}`}
+              action={
+                <span className="nearby-actions">
+                  {item.live && (
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => adminOffline(item.user)}>Take offline</button>
+                  )}
+                  <button type="button" className="btn btn--ghost btn--sm" onClick={() => setVerified(item.user, !item.user.verified)}>
+                    {item.user.verified ? "Unverify" : "Verify"}
+                  </button>
+                </span>
+              }
+            />
+          ))}
+        </div>
+      ) : view === "golive" ? (
         <div className="nearby-form">
           <span className="field__label">How long?</span>
           <div className="seg">
@@ -279,7 +379,38 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               </button>
             ))}
           </div>
-          <span className="field__hint">Shops: choose "Until I turn off".</span>
+          {minutes === null ? (
+            <label className="nearby-inline">
+              <span className="field__label">Closes at (optional)</span>
+              <input className="input nearby-time" type="time" value={closeTime} onChange={(e) => setCloseTime(e.target.value)} />
+            </label>
+          ) : (
+            <div className="nearby-inline">
+              <span className="field__label">When?</span>
+              <div className="seg">
+                <button type="button" className={`seg__btn ${!later ? "seg__btn--active" : ""}`} onClick={() => setLater(false)}>
+                  Now
+                </button>
+                <button type="button" className={`seg__btn ${later ? "seg__btn--active" : ""}`} onClick={() => setLater(true)}>
+                  Later
+                </button>
+              </div>
+              {later && (
+                <input
+                  className="input nearby-time"
+                  type="datetime-local"
+                  value={laterAt}
+                  min={new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16)}
+                  onChange={(e) => setLaterAt(e.target.value)}
+                />
+              )}
+            </div>
+          )}
+          <span className="field__hint">
+            {minutes === null
+              ? "Shops: you go offline at closing time, or when you leave the shop."
+              : "You go offline when the time is up, or when you leave the area."}
+          </span>
 
           <button type="button" className="nearby-more" onClick={() => setMore((m) => !m)} aria-expanded={more}>
             <Icon name={more ? "chevronDown" : "chevronRight"} size={14} /> More details (optional)
@@ -322,7 +453,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
           </div>
         </div>
       ) : (
-        <div className="user-list user-list--scroll" style={{ paddingBottom: 8 }}>
+        <div className="user-list user-list--scroll nearby-results" style={{ paddingBottom: 8 }}>
           {search.status === "loading" && (
             <div className="empty-state">
               <span className="spinner" />
@@ -367,6 +498,11 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => setView("golive")}>
                 {live ? "Change what I'm live for" : "Or go live yourself"}
               </button>
+              {admin && (
+                <button type="button" className="btn btn--ghost btn--sm" onClick={loadReports}>
+                  Admin: reported listings
+                </button>
+              )}
             </div>
           )}
 
@@ -375,8 +511,9 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               key={item.user._id}
               user={item.user}
               subtitle={[
+                item.user.verified ? "✓ Verified" : "",
                 `${formatDistance(item.meters)} away`,
-                item.kind === "shop" ? "open now" : liveUntil(item.expiresAt),
+                item.kind === "shop" ? (item.expiresAt ? `open ${liveUntil(item.expiresAt)}` : "open now") : whenLive(item),
                 item.needPlayers ? `needs ${item.needPlayers} more` : "",
                 item.description,
               ]
@@ -385,6 +522,26 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               viewPhoto
               action={
                 <span className="nearby-actions">
+                  {admin && (
+                    <button
+                      type="button"
+                      className={`icon-btn ${item.user.verified ? "icon-btn--active" : ""}`}
+                      onClick={() => setVerified(item.user, !item.user.verified)}
+                      aria-label={item.user.verified ? "Remove Verified badge" : "Mark as Verified"}
+                      title={item.user.verified ? "Unverify" : "Verify"}
+                    >
+                      <Icon name="check" size={18} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => report(item.user)}
+                    aria-label={`Report ${item.user.username}: not there`}
+                    title="Not there? Report"
+                  >
+                    <Icon name="ban" size={16} />
+                  </button>
                   {item.phone && (
                     <a className="icon-btn" href={`tel:${item.phone.replace(/[^\d+]/g, "")}`} aria-label={`Call ${item.user.username}`} title="Call">
                       <Icon name="phone" size={18} />

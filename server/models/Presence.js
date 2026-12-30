@@ -20,6 +20,14 @@ const presenceSchema = new mongoose.Schema({
   description: { type: String, maxlength: 200, default: "" },
   phone: { type: String, maxlength: 20, default: "" },
   needPlayers: { type: Number, min: 0, max: 30, default: 0 },
+  /** Metres from where they went live before they count as having left (checked by the app and, v1.0.14+, the phone's geofence). */
+  radius: { type: Number, default: 150 },
+  /** Set while the phone reports being out of range; they go offline after a few minutes of that. */
+  outSince: { type: Date, default: null },
+  /** Planned for later ("Sunday 7 am"): not here yet, so no leaving-the-area check until then. */
+  startsAt: { type: Date, default: null },
+  /** Group game ("need 4 more"): the group chat accepted players are added to. */
+  groupChatId: { type: mongoose.Schema.Types.ObjectId, ref: "Chat", default: null },
 });
 
 presenceSchema.index({ location: "2dsphere", activity: 1 });

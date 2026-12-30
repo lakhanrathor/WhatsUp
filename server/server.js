@@ -30,7 +30,7 @@ const { userRoom } = require("./lib/realtime");
 const { registerCallHandlers, declineFromNotification, ringingFromNotification } = require("./lib/calls");
 const { registerLiveHandlers } = require("./lib/live");
 const { registerMusicHandlers } = require("./lib/music");
-const { registerNearbyHandlers } = require("./lib/nearby");
+const { registerNearbyHandlers, sweep: sweepNearby } = require("./lib/nearby");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
 const { runMigrations } = require("./lib/migrations");
 const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
@@ -587,6 +587,11 @@ io.on("connection", (socket) => {
 
 const SCHEDULE_TICK_MS = 5000;
 setInterval(() => processScheduledMessages(io), SCHEDULE_TICK_MS);
+
+/* Nearby: time's up, closing time and silent phones go offline, with everyone's lists updated. */
+setInterval(() => {
+  if (mongoose.connection.readyState === 1) sweepNearby(io).catch((error) => console.warn(`Nearby sweep failed: ${error.message}`));
+}, 60 * 1000);
 
 /* -------------------------------- Listen -------------------------------- */
 

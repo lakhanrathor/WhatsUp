@@ -50,6 +50,9 @@
         <receiver
             android:name=".CallDeclineReceiver"
             android:exported="false" />
+        <receiver
+            android:name=".GeofenceReceiver"
+            android:exported="false" />
     </application>
 
     <!-- Read aloud (LanguagePlugin): Android 11+ only lets the app find the phone's
@@ -75,6 +78,8 @@
     <!-- Nearby (v1.0.14+): find and show who is available close by. Asked only when Nearby is used. -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <!-- Shops only, asked separately: leaving the shop takes it offline even with the app closed. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
     <!-- Saving photos/videos to the Gallery on Android 8–9 (newer versions need no permission). -->
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />

@@ -5,10 +5,12 @@ const requireAuth = require("../middleware/auth");
 const Presence = require("../models/Presence");
 const NearbyRequest = require("../models/NearbyRequest");
 const User = require("../models/User");
-const { emitToUsers } = require("../lib/realtime");
+const Chat = require("../models/Chat");
+const NearbyReport = require("../models/NearbyReport");
+const { emitToUsers, notifyChatChanged } = require("../lib/realtime");
 const { pushNearbyRequest } = require("../lib/push");
 const {
-  ACTIVITIES, MAX_KM, normalize, isLat, isLng, roundedMeters, distanceMeters, CARD_FIELDS, card, resultOf, announce, retract, autoMatch,
+  ACTIVITIES, MAX_KM, normalize, isLat, isLng, roundedMeters, distanceMeters, CARD_FIELDS, card, resultOf, announce, retract, autoMatch, takeOffline,
 } = require("../lib/nearby");
 
 const router = express.Router();
@@ -49,7 +51,20 @@ const mine = (presence) =>
     description: presence.description,
     phone: presence.phone,
     needPlayers: presence.needPlayers,
+    startsAt: presence.startsAt || null,
+    radius: presence.radius,
+    // The app's own spot, so the phone can watch for leaving it (geofence). Only ever sent to the owner.
+    point: presence.location?.coordinates,
   };
+
+/** A future time from the app (ISO), no further ahead than `maxMs`; null if absent, false if invalid. */
+function futureTime(value, maxMs) {
+  if (value === undefined || value === null || value === "") return null;
+  const at = new Date(value);
+  const ahead = at.getTime() - Date.now();
+  return Number.isFinite(ahead) && ahead > 0 && ahead <= maxMs ? at : false;
+}
+const DAY_MS = 24 * 60 * 60 * 1000;
 
 /** Still live: not past its end time (MongoDB's own clean-up runs about once a minute). */
 const liveNow = () => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }] });
@@ -79,6 +94,14 @@ router.post("/live", requireAuth, async (req, res) => {
     return res.status(400).json({ message: "Players needed must be between 0 and 30." });
   }
 
+  // Shops may set today's closing time; people may plan a game for later (up to a week ahead).
+  const closeAt = minutes === null ? futureTime(req.body.closeAt, DAY_MS) : null;
+  if (closeAt === false) return res.status(400).json({ message: "Closing time must be later today or tonight." });
+  const startsAt = minutes !== null ? futureTime(req.body.startsAt, 7 * DAY_MS) : null;
+  if (startsAt === false) return res.status(400).json({ message: "Pick a time within the next 7 days." });
+  const radius = req.body.radius === undefined ? 150 : Number(req.body.radius);
+  if (!Number.isInteger(radius) || radius < 100 || radius > 1000) return res.status(400).json({ message: "Range must be 100 to 1000 m." });
+
   const previous = await Presence.findOne({ userId: req.userId }).select("activity").lean();
   const presence = await Presence.findOneAndUpdate(
     { userId: req.userId },
@@ -86,8 +109,13 @@ router.post("/live", requireAuth, async (req, res) => {
       activity,
       kind: minutes === null ? "shop" : "person",
       location: { type: "Point", coordinates: [lng, lat] },
-      expiresAt: minutes === null ? null : new Date(Date.now() + minutes * 60 * 1000),
+      expiresAt: minutes === null ? closeAt : new Date((startsAt || new Date()).getTime() + minutes * 60 * 1000),
+      startsAt,
+      radius,
+      outSince: null,
       lastSeenAt: new Date(),
+      // A new activity starts without a group chat; editing keeps the one already made.
+      ...(previous && previous.activity !== activity ? { groupChatId: null } : {}),
       description: text(req.body.description, 200),
       phone,
       needPlayers,
@@ -107,6 +135,66 @@ router.delete("/live", requireAuth, async (req, res) => {
   const gone = await Presence.findOneAndDelete({ userId: req.userId }).select("activity").lean();
   if (gone) retract(req.app.get("io"), req.userId, gone.activity);
   res.json({ live: null });
+});
+
+const OUT_GRACE_MS = 3 * 60 * 1000; // GPS jumps: only "left" after being out of range this long
+const GPS_SLACK_M = 50;
+
+/**
+ * The app checks in while it's open (every couple of minutes), with where the phone is.
+ * Out of range for a few minutes → offline ("you left the area"). Without a position it
+ * only counts as "still here" for the silent-phone check.
+ */
+router.post("/heartbeat", requireAuth, async (req, res) => {
+  const presence = await Presence.findOne({ userId: req.userId }).lean();
+  if (!presence) return res.json({ live: null });
+  const { lat, lng } = req.body || {};
+  const update = { lastSeenAt: new Date() };
+
+  if (isLat(lat) && isLng(lng) && !(presence.startsAt && presence.startsAt > new Date())) {
+    const away = distanceMeters([lng, lat], presence.location.coordinates) > presence.radius + GPS_SLACK_M;
+    if (!away) update.outSince = null;
+    else if (!presence.outSince) update.outSince = new Date();
+    else if (Date.now() - new Date(presence.outSince).getTime() >= OUT_GRACE_MS) {
+      await takeOffline(req.app.get("io"), presence, "left");
+      return res.json({ live: null, reason: "left" });
+    }
+  }
+  const next = await Presence.findOneAndUpdate({ _id: presence._id }, update, { new: true }).lean();
+  res.json({ live: mine(next) || null });
+});
+
+/** The phone's geofence (Android app v1.0.14+) saw it leave the area, even with the app closed. */
+router.post("/left", requireAuth, async (req, res) => {
+  const presence = await Presence.findOne({ userId: req.userId }).lean();
+  // Planned games aren't happening yet, so leaving doesn't count.
+  if (presence && !(presence.startsAt && presence.startsAt > new Date())) {
+    await takeOffline(req.app.get("io"), presence, "left");
+  }
+  res.json({ live: null });
+});
+
+const REPORTS_TO_REMOVE = 3;
+const reportAllowed = limiter(10);
+
+/** "Not there / was closed". Three different people in a day take the listing offline. */
+router.post("/report", requireAuth, async (req, res) => {
+  const { userId } = req.body || {};
+  if (!mongoose.isValidObjectId(userId) || String(userId) === String(req.userId)) {
+    return res.status(400).json({ message: "Pick a listing to report." });
+  }
+  if (!reportAllowed(String(req.userId))) return res.status(429).json({ message: "Too many reports. Wait a minute." });
+  const presence = await Presence.findOne({ userId }).lean();
+  if (!presence) return res.json({ ok: true, removed: true }); // already gone
+
+  await NearbyReport.updateOne(
+    { reporter: req.userId, target: userId },
+    { $setOnInsert: { activity: presence.activity, createdAt: new Date() } },
+    { upsert: true }
+  );
+  const reports = await NearbyReport.countDocuments({ target: userId });
+  const removed = reports >= REPORTS_TO_REMOVE && (await takeOffline(req.app.get("io"), presence, "reported"));
+  res.json({ ok: true, removed: Boolean(removed) });
 });
 
 /** Who's live for an activity near a point, nearest first. */
@@ -184,6 +272,43 @@ router.get("/requests/incoming", requireAuth, async (req, res) => {
   res.json(pending.map((r) => ({ _id: r._id, from: card(r.from), activity: r.activity, meters: r.meters, expiresAt: r.expiresAt })));
 });
 
+/**
+ * Group game: when I'm live with "need N more players", everyone I accept joins one
+ * group chat ("Cricket · Lakhan", me as its admin) instead of a 1:1 chat. Returns
+ * the chat id, or null for an ordinary 1:1 game.
+ */
+async function joinGroupGame(io, hostId, host, request) {
+  const presence = await Presence.findOne({ userId: hostId, activity: request.activity }).lean();
+  if (!presence || !(presence.needPlayers > 0)) return null;
+
+  let chat = presence.groupChatId && (await Chat.findOne({ _id: presence.groupChatId, type: "group", members: hostId }));
+  if (chat) {
+    chat = await Chat.findByIdAndUpdate(
+      chat._id,
+      {
+        $addToSet: { members: request.from, activeMembers: request.from },
+        $pull: { removedMembers: { user: request.from }, hiddenFor: request.from },
+      },
+      { new: true }
+    );
+  } else {
+    const name = `${request.activity.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase())} · ${host?.username || "Game"}`;
+    chat = await Chat.create({
+      type: "group",
+      name: name.slice(0, 60),
+      members: [hostId, request.from],
+      activeMembers: [hostId, request.from],
+      removedMembers: [],
+      admin: hostId,
+      admins: [hostId],
+    });
+  }
+  // One fewer place to fill; at 0 further requests become ordinary 1:1 chats.
+  await Presence.updateOne({ _id: presence._id }, { groupChatId: chat._id, $inc: { needPlayers: -1 } });
+  notifyChatChanged(io, chat);
+  return String(chat._id);
+}
+
 /** Accept or decline a request sent to me. Accepting returns who sent it, so the app can open the chat. */
 async function answer(req, res, status) {
   if (!mongoose.isValidObjectId(req.params.id)) return res.status(404).json({ message: "Request not found." });
@@ -198,16 +323,88 @@ async function answer(req, res, status) {
     User.findById(request.from).select(CARD_FIELDS).lean(),
     User.findById(req.userId).select(CARD_FIELDS).lean(),
   ]);
+  const io = req.app.get("io");
+  const chatId = status === "accepted" ? await joinGroupGame(io, req.userId, me, request) : null;
   // Tell the sender (and my other devices) how it went.
-  emitToUsers(req.app.get("io"), [request.from], "nearby:request-update", {
-    _id: request._id, status, activity: request.activity, by: card(me),
+  emitToUsers(io, [request.from], "nearby:request-update", {
+    _id: request._id, status, activity: request.activity, by: card(me), chatId,
   });
-  emitToUsers(req.app.get("io"), [req.userId], "nearby:request-update", { _id: request._id, status, handled: true });
-  res.json({ status, from: card(from) });
+  emitToUsers(io, [req.userId], "nearby:request-update", { _id: request._id, status, handled: true });
+  res.json({ status, from: card(from), chatId });
 }
 
 router.post("/requests/:id/accept", requireAuth, (req, res) => answer(req, res, "accepted"));
 router.post("/requests/:id/decline", requireAuth, (req, res) => answer(req, res, "declined"));
+
+/* -------------------------------- admin -------------------------------- */
+
+/**
+ * The app owner's tools: listings people reported, taking one offline, and the
+ * "Verified" badge for shops checked in person. Admins are the accounts whose
+ * email is in NEARBY_ADMIN_EMAILS (comma-separated) on the server.
+ */
+const adminEmails = () =>
+  (process.env.NEARBY_ADMIN_EMAILS || "").split(",").map((e) => e.trim().toLowerCase()).filter(Boolean);
+
+async function requireNearbyAdmin(req, res, next) {
+  const emails = adminEmails();
+  const me = emails.length ? await User.findById(req.userId).select("email").lean() : null;
+  if (!me || !emails.includes(String(me.email).toLowerCase())) return res.status(403).json({ message: "Admins only." });
+  next();
+}
+
+/** Reported listings in the last day, most reported first. */
+router.get("/admin/reports", requireAuth, requireNearbyAdmin, async (req, res) => {
+  const grouped = await NearbyReport.aggregate([
+    { $group: { _id: "$target", reports: { $sum: 1 }, activity: { $last: "$activity" }, last: { $max: "$createdAt" } } },
+    { $sort: { reports: -1, last: -1 } },
+    { $limit: 100 },
+  ]);
+  const [users, live] = await Promise.all([
+    User.find({ _id: { $in: grouped.map((g) => g._id) } }).select(CARD_FIELDS).lean(),
+    Presence.find({ userId: { $in: grouped.map((g) => g._id) } }).select("userId activity kind").lean(),
+  ]);
+  const byId = (list, key) => new Map(list.map((item) => [String(item[key]), item]));
+  const userOf = byId(users, "_id");
+  const liveOf = byId(live, "userId");
+  res.json(
+    grouped
+      .filter((g) => userOf.has(String(g._id)))
+      .map((g) => ({
+        user: card(userOf.get(String(g._id))),
+        reports: g.reports,
+        activity: g.activity,
+        last: g.last,
+        live: Boolean(liveOf.get(String(g._id))),
+      }))
+  );
+});
+
+/** Take someone offline now. */
+router.post("/admin/offline/:userId", requireAuth, requireNearbyAdmin, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.userId)) return res.status(404).json({ message: "Not found." });
+  const presence = await Presence.findOne({ userId: req.params.userId }).lean();
+  const removed = presence ? await takeOffline(req.app.get("io"), presence, "admin") : false;
+  res.json({ ok: true, removed });
+});
+
+/** Give or remove the "Verified" badge. Body: { verified: true | false } */
+router.post("/admin/verify/:userId", requireAuth, requireNearbyAdmin, async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.userId)) return res.status(404).json({ message: "Not found." });
+  if (typeof req.body?.verified !== "boolean") return res.status(400).json({ message: "Say verified: true or false." });
+  const user = await User.findByIdAndUpdate(req.params.userId, { nearbyVerified: req.body.verified }, { new: true })
+    .select(CARD_FIELDS)
+    .lean();
+  if (!user) return res.status(404).json({ message: "Not found." });
+  res.json({ user: card(user) });
+});
+
+/** Whether I'm an admin (the app shows the admin tools only then). */
+router.get("/admin/me", requireAuth, async (req, res) => {
+  const emails = adminEmails();
+  const me = emails.length ? await User.findById(req.userId).select("email").lean() : null;
+  res.json({ admin: Boolean(me && emails.includes(String(me.email).toLowerCase())) });
+});
 
 module.exports = router;
 module.exports.normalize = normalize;

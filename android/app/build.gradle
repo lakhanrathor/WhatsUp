@@ -65,6 +65,8 @@ dependencies {
     // Translate and read aloud (LanguagePlugin): on-device, message text never leaves the phone.
     implementation "com.google.mlkit:translate:17.0.3"
     implementation "com.google.mlkit:language-id:17.0.6"
+    // Nearby (GeofencePlugin): Android notices leaving the area where you went live, even with the app closed.
+    implementation "com.google.android.gms:play-services-location:21.3.0"
     testImplementation "junit:junit:$junitVersion"
     androidTestImplementation "androidx.test.ext:junit:$androidxJunitVersion"
     androidTestImplementation "androidx.test.espresso:espresso-core:$androidxEspressoCoreVersion"
