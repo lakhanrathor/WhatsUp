@@ -27,6 +27,7 @@ import { onCallAction, setCallAuth } from "../lib/callActions";
 import { checkForAppUpdate } from "../lib/appUpdate";
 import { useDialog } from "../context/DialogContext";
 import { songText } from "../lib/music";
+import NearbyRequests from "../components/nearby/NearbyRequests";
 
 export default function ChatApp() {
   const { user } = useAuth();
@@ -269,6 +270,7 @@ export default function ChatApp() {
       <NewChatModal open={modal === "newChat"} onClose={closeModal} />
       <NewGroupModal open={modal === "newGroup"} onClose={closeModal} />
       <SettingsModal open={modal === "settings"} onClose={closeModal} />
+      <NearbyRequests />
 
       {activeChat?.type === "group" && (
         <>

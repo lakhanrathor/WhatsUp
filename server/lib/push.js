@@ -245,6 +245,22 @@ async function pushAppUpdate(version, notes = "") {
   return tokens.length;
 }
 
+/**
+ * Nearby: someone wants to play / meet. A plain notification, so every installed
+ * version shows it; opening the app shows the Accept / Decline prompt.
+ */
+async function pushNearbyRequest(toId, { fromName, activity, distance, requestId }) {
+  const [user] = await tokensOf([toId]);
+  const tokens = user?.pushTokens || [];
+  if (!tokens.length) return;
+  await send(tokens, {
+    notification: { title: `${fromName} wants to join you for ${activity}`, body: `${distance} away. Open WhatsNew to accept.` },
+    data: { type: "nearby-request", requestId: String(requestId) },
+    ttlSeconds: 120, // the request expires after 2 minutes
+    androidNotification: { channelId: "messages", tag: `nearby:${requestId}`, icon: "ic_launcher_brand_foreground", color: "#6366F1" },
+  });
+}
+
 const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stopped ringing
 
 /**
@@ -294,4 +310,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushMessage, pushThreadMessage, pushReaction, pushSeen, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };
+module.exports = { pushNearbyRequest, pushMessage, pushThreadMessage, pushReaction, pushSeen, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };

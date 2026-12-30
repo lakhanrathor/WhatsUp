@@ -3,8 +3,16 @@ import Modal from "../ui/Modal";
 import Icon from "../ui/Icon";
 import UserRow from "../ui/UserRow";
 import { useChat } from "../../context/ChatContext";
-import { useToast } from "../../context/ToastContext";
+import { useSocket } from "../../context/SocketContext";
 import { currentPosition, formatDistance, liveUntil, nearbyApi, titleCase } from "../../lib/nearby";
+
+const REQUEST_LABEL = {
+  none: "Request",
+  sending: "Sending…",
+  pending: "Waiting…",
+  declined: "Declined",
+  expired: "No reply · Retry",
+};
 
 const DISTANCES = [1, 2, 3, 5, 10]; // km; the server allows up to 10
 
@@ -21,7 +29,8 @@ const DURATIONS = [
  */
 export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   const { startDraftChat } = useChat();
-  const toast = useToast();
+  // Errors are shown here, not as toasts: toasts sit under dialogs on purpose.
+  const [notice, setNotice] = useState("");
 
   const [activities, setActivities] = useState([]);
   const [query, setQuery] = useState("");
@@ -38,6 +47,18 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   const [details, setDetails] = useState({ description: "", needPlayers: "", phone: "" });
   const [busy, setBusy] = useState(false);
 
+  // Requests I've sent from this screen: userId → "sending" | "pending" | "accepted" | "declined" | "expired"
+  const [sent, setSent] = useState({});
+  const { socket } = useSocket();
+  useEffect(() => {
+    if (!socket) return undefined;
+    const onUpdate = (update) => {
+      if (update.by?._id) setSent((s) => ({ ...s, [update.by._id]: update.status }));
+    };
+    socket.on("nearby:request-update", onUpdate);
+    return () => socket.off("nearby:request-update", onUpdate);
+  }, [socket]);
+
   useEffect(() => {
     if (!open || activities.length) return;
     nearbyApi.activities().then(setActivities).catch(() => {});
@@ -45,6 +66,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
 
   const close = () => {
     setView("search");
+    setNotice("");
     onClose();
   };
 
@@ -72,10 +94,11 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   const goLive = async () => {
     const activity = query.trim();
     if (activity.length < 2) {
-      toast.error("What are you available for?", "Type or pick something, like Cricket or Puncture.");
+      setNotice("What are you available for? Type or pick something, like Cricket or Puncture.");
       return;
     }
     setBusy(true);
+    setNotice("");
     try {
       const position = await currentPosition();
       const { live: next } = await nearbyApi.goLive({
@@ -88,10 +111,9 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
       });
       localStorage.setItem("whatsup:nearbyMinutes", minutes === null ? "off" : String(minutes));
       onLiveChange(next);
-      toast.success("You're live", `People nearby looking for ${titleCase(next.activity)} can find you now.`);
       setView("search");
     } catch (error) {
-      toast.error("Couldn't go live", error.message);
+      setNotice(`Couldn't go live. ${error.message}`);
     } finally {
       setBusy(false);
     }
@@ -103,9 +125,26 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
       await nearbyApi.goOffline();
       onLiveChange(null);
     } catch (error) {
-      toast.error("Couldn't go offline", error.message);
+      setNotice(`Couldn't go offline. ${error.message}`);
     } finally {
       setBusy(false);
+    }
+  };
+
+  const sendRequest = async (person) => {
+    setNotice("");
+    setSent((s) => ({ ...s, [person._id]: "sending" }));
+    try {
+      const { request } = await nearbyApi.request(person._id, await currentPosition());
+      setSent((s) => ({ ...s, [person._id]: "pending" }));
+      // No answer in time: let them try again or pick someone else.
+      window.setTimeout(
+        () => setSent((s) => (s[person._id] === "pending" ? { ...s, [person._id]: "expired" } : s)),
+        Math.max(0, new Date(request.expiresAt) - Date.now())
+      );
+    } catch (error) {
+      setSent((s) => ({ ...s, [person._id]: undefined }));
+      setNotice(`Couldn't send the request. ${error.message}`);
     }
   };
 
@@ -125,6 +164,13 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
           <button type="button" className="btn btn--secondary btn--sm" onClick={goOffline} disabled={busy}>
             Go offline
           </button>
+        </div>
+      )}
+
+      {notice && (
+        <div className="nearby-notice" role="alert">
+          <Icon name="alert" size={15} />
+          <span>{notice}</span>
         </div>
       )}
 
@@ -307,9 +353,20 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
                       <Icon name="phone" size={18} />
                     </a>
                   )}
-                  <button type="button" className="icon-btn" onClick={() => message(item.user)} aria-label={`Message ${item.user.username}`} title="Message">
-                    <Icon name="bubble" size={18} />
-                  </button>
+                  {item.kind === "shop" || sent[item.user._id] === "accepted" ? (
+                    <button type="button" className="icon-btn" onClick={() => message(item.user)} aria-label={`Message ${item.user.username}`} title="Message">
+                      <Icon name="bubble" size={18} />
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn btn--sm ${sent[item.user._id] ? "btn--secondary" : "btn--primary"}`}
+                      onClick={() => sendRequest(item.user)}
+                      disabled={sent[item.user._id] === "sending" || sent[item.user._id] === "pending"}
+                    >
+                      {REQUEST_LABEL[sent[item.user._id] || "none"]}
+                    </button>
+                  )}
                 </span>
               }
             />

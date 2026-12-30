@@ -8,6 +8,10 @@ export const nearbyApi = {
   goOffline: () => api.del("/nearby/live"),
   search: ({ activity, lat, lng, km = 3 }) =>
     api.get(`/nearby/search?${new URLSearchParams({ activity, lat, lng, km })}`),
+  request: (to, { lat, lng }) => api.post("/nearby/requests", { to, lat, lng }),
+  incoming: () => api.get("/nearby/requests/incoming"),
+  accept: (requestId) => api.post(`/nearby/requests/${requestId}/accept`),
+  decline: (requestId) => api.post(`/nearby/requests/${requestId}/decline`),
 };
 
 /** The phone's position. In the app, Android asks for permission the first time (v1.0.14+). */
