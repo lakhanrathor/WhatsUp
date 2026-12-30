@@ -1097,13 +1097,20 @@ button.user-row:active {
 
 .nearby-live {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  flex-direction: column;
+  gap: 8px;
   margin-bottom: 12px;
   padding: 10px 12px;
   border-radius: var(--r-md);
   background: color-mix(in srgb, var(--success-500) 12%, transparent);
   font-size: var(--text-sm);
+}
+
+/* One row per thing I'm live for, stacked under each other. */
+.nearby-live__row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .nearby-live__dot {

@@ -22,38 +22,39 @@ export default function ProfileRow({ onOpenSettings }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
-  const [live, setLive] = useState(null); // what I'm live for on Nearby, if anything
+  const [lives, setLives] = useState([]); // what I'm live for on Nearby (oldest first)
 
   useEffect(() => {
-    nearbyApi.mine().then(({ live: mine }) => setLive(mine)).catch(() => {});
+    nearbyApi.mine().then(({ lives: mine }) => setLives(mine || [])).catch(() => {});
   }, []);
 
   // Nearby took me offline (left the area, time up, closing time, reported…): say why.
   useEffect(() => {
     if (!socket) return undefined;
-    const onOffline = ({ reason }) => {
-      setLive(null);
-      toast.info("You're offline on Nearby", OFFLINE_REASON[reason] || "");
+    const onOffline = ({ reason, activity }) => {
+      setLives((list) => list.filter((l) => l.activity !== activity));
+      toast.info(`You're offline for ${titleCase(activity || "Nearby")}`, OFFLINE_REASON[reason] || "");
     };
     socket.on("nearby:offline", onOffline);
     return () => socket.off("nearby:offline", onOffline);
   }, [socket, toast]);
 
   // While live: check in every 2 minutes with where the phone is (leaving the area takes me offline),
-  // and on the Android app let the phone watch for leaving even when the app is closed.
-  const liveKey = live ? `${live.activity}|${live.point}|${live.radius}` : "";
+  // and on the Android app let the phone watch for leaving even when the app is closed
+  // (one spot: the newest listing that has started).
+  const started = lives.filter((l) => !l.startsAt || new Date(l.startsAt) <= new Date());
+  const fence = started[started.length - 1];
+  const liveKey = lives.map((l) => `${l.activity}|${l.point}|${l.radius}`).join(",");
   useEffect(() => {
-    if (!live) {
-      stopWatchingLeaving();
-      return undefined;
-    }
-    watchLeaving(live.point, live.radius, live.kind === "shop");
+    if (fence) watchLeaving(fence.point, fence.radius, lives.some((l) => l.kind === "shop"));
+    else stopWatchingLeaving();
+    if (!lives.length) return undefined;
     let stopped = false;
     const checkIn = async () => {
       const position = await currentPosition().catch(() => null);
       if (stopped) return;
-      const { live: still } = await nearbyApi.heartbeat(position).catch(() => ({ live: live }));
-      if (!stopped && !still) setLive(null);
+      const answer = await nearbyApi.heartbeat(position).catch(() => null);
+      if (!stopped && answer) setLives(answer.lives || []);
     };
     const timer = window.setInterval(checkIn, 2 * 60 * 1000);
     return () => {
@@ -62,6 +63,8 @@ export default function ProfileRow({ onOpenSettings }) {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveKey]);
+
+  const liveNames = lives.map((l) => titleCase(l.activity)).join(", ");
 
   const confirmLogout = async () => {
     setMenuOpen(false);
@@ -105,11 +108,11 @@ export default function ProfileRow({ onOpenSettings }) {
         type="button"
         className="icon-btn nearby-btn"
         onClick={() => setNearbyOpen(true)}
-        aria-label={live ? `Nearby: you're live for ${titleCase(live.activity)}` : "Nearby"}
-        title={live ? `Live for ${titleCase(live.activity)}` : "Nearby"}
+        aria-label={lives.length ? `Nearby: you're live for ${liveNames}` : "Nearby"}
+        title={lives.length ? `Live for ${liveNames}` : "Nearby"}
       >
         <Icon name="nearby" size={18} />
-        {live && <span className="nearby-btn__dot" />}
+        {lives.length > 0 && <span className="nearby-btn__dot" />}
       </button>
 
       <button
@@ -158,7 +161,7 @@ export default function ProfileRow({ onOpenSettings }) {
       </div>
 
       <ProfileModal open={profileOpen} onClose={() => setProfileOpen(false)} />
-      <NearbyModal open={nearbyOpen} onClose={() => setNearbyOpen(false)} live={live} onLiveChange={setLive} />
+      <NearbyModal open={nearbyOpen} onClose={() => setNearbyOpen(false)} lives={lives} onLivesChange={setLives} />
     </div>
   );
 }

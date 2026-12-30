@@ -29,7 +29,9 @@ const DURATIONS = [
  * Nearby: search who's available close by for something (cricket, puncture…),
  * and if nobody is, go live yourself so others find you.
  */
-export default function NearbyModal({ open, onClose, live, onLiveChange }) {
+export default function NearbyModal({ open, onClose, lives = [], onLivesChange }) {
+  /** The listing I'm live with for this activity, if any. */
+  const liveFor = (activity) => lives.find((l) => l.activity === String(activity || "").trim().toLowerCase());
   const { startDraftChat, openChat } = useChat();
   // Errors are shown here, not as toasts: toasts sit under dialogs on purpose.
   const [notice, setNotice] = useState("");
@@ -201,7 +203,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     setNotice("");
     try {
       const position = await currentPosition();
-      const { live: next } = await nearbyApi.goLive({
+      const { live: next, lives: all } = await nearbyApi.goLive({
         activity,
         ...position,
         minutes,
@@ -213,7 +215,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
       });
       localStorage.setItem("whatsup:nearbyMinutes", minutes === null ? "off" : String(minutes));
       localStorage.setItem("whatsup:nearbyClose", closeTime);
-      onLiveChange(next);
+      onLivesChange(all);
       // Show who's already live nearby for the same thing (shops don't need this).
       if (next.kind === "person") runSearch(titleCase(next.activity));
       else setView("search");
@@ -224,11 +226,11 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     }
   };
 
-  const goOffline = async () => {
+  const goOffline = async (activity) => {
     setBusy(true);
     try {
-      await nearbyApi.goOffline();
-      onLiveChange(null);
+      const { lives: rest } = await nearbyApi.goOffline(activity);
+      onLivesChange(rest);
     } catch (error) {
       setNotice(`Couldn't go offline. ${error.message}`);
     } finally {
@@ -240,7 +242,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
     setNotice("");
     setSent((s) => ({ ...s, [person._id]: "sending" }));
     try {
-      const { request } = await nearbyApi.request(person._id, await currentPosition());
+      const { request } = await nearbyApi.request(person._id, search.activity, await currentPosition());
       setSent((s) => ({ ...s, [person._id]: "pending" }));
       // No answer in time: let them try again or pick someone else.
       window.setTimeout(
@@ -263,7 +265,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
   const report = async (person) => {
     setNotice("");
     try {
-      const { removed } = await nearbyApi.report(person._id);
+      const { removed } = await nearbyApi.report(person._id, search.activity);
       setSearch((s) => ({ ...s, results: s.results.filter((r) => String(r.user._id) !== String(person._id)) }));
       setInfo(removed ? `Thanks. ${person.username} has been taken offline.` : `Thanks for telling us about ${person.username}.`);
     } catch (error) {
@@ -273,15 +275,19 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
 
   return (
     <Modal open={open} onClose={close} title="Nearby" desc="Find who's available close by, or let others find you." icon="nearby" width="480px">
-      {live && (
+      {lives.length > 0 && (
         <div className="nearby-live">
-          <span className="nearby-live__dot" />
-          <span className="nearby-live__text">
-            You're live for <strong>{titleCase(live.activity)}</strong>, {whenLive(live)}
-          </span>
-          <button type="button" className="btn btn--secondary btn--sm" onClick={goOffline} disabled={busy}>
-            Go offline
-          </button>
+          {lives.map((item) => (
+            <div key={item.activity} className="nearby-live__row">
+              <span className="nearby-live__dot" />
+              <span className="nearby-live__text">
+                You're live for <strong>{titleCase(item.activity)}</strong>, {whenLive(item)}
+              </span>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => goOffline(item.activity)} disabled={busy}>
+                Go offline
+              </button>
+            </div>
+          ))}
         </div>
       )}
 
@@ -468,7 +474,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               Back
             </button>
             <button type="button" className="btn btn--primary" onClick={goLive} disabled={busy}>
-              {busy ? <span className="spinner" /> : live ? "Update" : "Go live"}
+              {busy ? <span className="spinner" /> : liveFor(query) ? "Update" : "Go live"}
             </button>
           </div>
         </div>
@@ -493,7 +499,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             <div className="empty-state">
               <span className="empty-state__icon"><Icon name="nearby" size={20} /></span>
               <span className="empty-state__title">Nobody nearby right now</span>
-              {live?.activity === search.activity.toLowerCase() ? (
+              {liveFor(search.activity) ? (
                 <span className="empty-state__text">
                   You're live, so people nearby looking for {titleCase(search.activity)} can find you.
                 </span>
@@ -516,7 +522,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
               <span className="empty-state__title">What do you need?</span>
               <span className="empty-state__text">Pick or type something to see who's available within {km} km.</span>
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => setView("golive")}>
-                {live ? "Change what I'm live for" : "Or go live yourself"}
+                {lives.length ? "Go live for something else" : "Or go live yourself"}
               </button>
               {admin && (
                 <button type="button" className="btn btn--ghost btn--sm" onClick={loadReports}>
@@ -586,7 +592,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             />
           ))}
 
-          {search.status === "done" && shown.length > 0 && live?.activity !== search.activity.toLowerCase() && (
+          {search.status === "done" && shown.length > 0 && !liveFor(search.activity) && (
             <button type="button" className="btn btn--ghost btn--sm nearby-golive-link" onClick={() => setView("golive")}>
               Go live for {titleCase(search.activity)} too
             </button>

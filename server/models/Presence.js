@@ -2,11 +2,11 @@ const mongoose = require("mongoose");
 
 /**
  * Nearby: someone who is "live" for an activity right now (a puncture shop, a
- * cricket player looking for a game). One per person. Removed when they go
+ * cricket player looking for a game). One per person per activity (up to MAX_LIVE). Removed when they go
  * offline, or by MongoDB itself at `expiresAt` (no expiresAt = until they turn it off).
  */
 const presenceSchema = new mongoose.Schema({
-  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true, unique: true },
+  userId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
   activity: { type: String, required: true, maxlength: 40 },
   /** "shop": live until turned off, reached directly. "person": live for a while. */
   kind: { type: String, enum: ["person", "shop"], default: "person" },
@@ -32,5 +32,12 @@ const presenceSchema = new mongoose.Schema({
 
 presenceSchema.index({ location: "2dsphere", activity: 1 });
 presenceSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+presenceSchema.index({ userId: 1, activity: 1 }, { unique: true });
 
-module.exports = mongoose.model("Presence", presenceSchema);
+const Presence = mongoose.model("Presence", presenceSchema);
+// It used to be one per person: drop that old unique index (no-op once gone).
+mongoose.connection.on("connected", () => Presence.collection.dropIndex("userId_1").catch(() => {}));
+
+/** How many things one person can be live for at once. */
+Presence.MAX_LIVE = 5;
+module.exports = Presence;

@@ -63,7 +63,7 @@ export default function NearbyRequests() {
         duration: 15000,
         onClick: async () => {
           try {
-            await nearbyApi.request(match.user._id, await currentPosition());
+            await nearbyApi.request(match.user._id, match.activity, await currentPosition());
             toast.success("Request sent", `${name} has 2 minutes to accept.`);
           } catch (error) {
             toast.error("Couldn't send the request", error.message);

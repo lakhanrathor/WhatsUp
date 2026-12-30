@@ -71,13 +71,16 @@ const liveNow = () => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date
 
 router.get("/activities", requireAuth, (req, res) => res.json(ACTIVITIES));
 
-/** Am I live right now? (for the dot on the icon) */
+/** Everything I'm live for (oldest first). */
+const myLives = async (userId) =>
+  (await Presence.find({ userId, ...liveNow() }).sort({ _id: 1 }).lean()).map(mine);
+
+/** What am I live for right now? (for the dot on the icon) */
 router.get("/live", requireAuth, async (req, res) => {
-  const presence = await Presence.findOne({ userId: req.userId, ...liveNow() }).lean();
-  res.json({ live: mine(presence) || null });
+  res.json({ lives: await myLives(req.userId) });
 });
 
-/** Go live, or change what I'm live for. */
+/** Go live for something, or change the details of something I'm live for. */
 router.post("/live", requireAuth, async (req, res) => {
   if (!allowed(String(req.userId))) return res.status(429).json({ message: "Too many tries. Wait a minute." });
 
@@ -102,9 +105,12 @@ router.post("/live", requireAuth, async (req, res) => {
   const radius = req.body.radius === undefined ? 150 : Number(req.body.radius);
   if (!Number.isInteger(radius) || radius < 100 || radius > 1000) return res.status(400).json({ message: "Range must be 100 to 1000 m." });
 
-  const previous = await Presence.findOne({ userId: req.userId }).select("activity").lean();
+  const previous = await Presence.findOne({ userId: req.userId, activity }).select("_id").lean();
+  if (!previous && (await Presence.countDocuments({ userId: req.userId })) >= Presence.MAX_LIVE) {
+    return res.status(400).json({ message: `You can be live for up to ${Presence.MAX_LIVE} things. Go offline for one first.` });
+  }
   const presence = await Presence.findOneAndUpdate(
-    { userId: req.userId },
+    { userId: req.userId, activity },
     {
       activity,
       kind: minutes === null ? "shop" : "person",
@@ -114,8 +120,6 @@ router.post("/live", requireAuth, async (req, res) => {
       radius,
       outSince: null,
       lastSeenAt: new Date(),
-      // A new activity starts without a group chat; editing keeps the one already made.
-      ...(previous && previous.activity !== activity ? { groupChatId: null } : {}),
       description: text(req.body.description, 200),
       phone,
       needPlayers,
@@ -123,18 +127,20 @@ router.post("/live", requireAuth, async (req, res) => {
     { upsert: true, new: true, setDefaultsOnInsert: true, runValidators: true }
   ).lean();
   const io = req.app.get("io");
-  if (previous && previous.activity !== activity) retract(io, req.userId, previous.activity);
   announce(io, presence).catch(() => {});
   // A new go-live (not just editing details) nudges people already live nearby for the same thing.
-  if (!previous || previous.activity !== activity) autoMatch(io, presence).catch(() => {});
-  res.json({ live: mine(presence) });
+  if (!previous) autoMatch(io, presence).catch(() => {});
+  res.json({ live: mine(presence), lives: await myLives(req.userId) });
 });
 
-/** Go offline. */
+/** Go offline: ?activity=cricket for one thing, or everything without it. */
 router.delete("/live", requireAuth, async (req, res) => {
-  const gone = await Presence.findOneAndDelete({ userId: req.userId }).select("activity").lean();
-  if (gone) retract(req.app.get("io"), req.userId, gone.activity);
-  res.json({ live: null });
+  const filter = { userId: req.userId };
+  if (req.query.activity !== undefined) filter.activity = normalize(req.query.activity) || "-";
+  const gone = await Presence.find(filter).select("activity").lean();
+  await Presence.deleteMany({ _id: { $in: gone.map((p) => p._id) } });
+  for (const p of gone) retract(req.app.get("io"), req.userId, p.activity);
+  res.json({ lives: await myLives(req.userId) });
 });
 
 const OUT_GRACE_MS = 3 * 60 * 1000; // GPS jumps: only "left" after being out of range this long
@@ -146,32 +152,37 @@ const GPS_SLACK_M = 50;
  * only counts as "still here" for the silent-phone check.
  */
 router.post("/heartbeat", requireAuth, async (req, res) => {
-  const presence = await Presence.findOne({ userId: req.userId }).lean();
-  if (!presence) return res.json({ live: null });
+  const presences = await Presence.find({ userId: req.userId }).lean();
   const { lat, lng } = req.body || {};
-  const update = { lastSeenAt: new Date() };
-
-  if (isLat(lat) && isLng(lng) && !(presence.startsAt && presence.startsAt > new Date())) {
-    const away = distanceMeters([lng, lat], presence.location.coordinates) > presence.radius + GPS_SLACK_M;
-    if (!away) update.outSince = null;
-    else if (!presence.outSince) update.outSince = new Date();
-    else if (Date.now() - new Date(presence.outSince).getTime() >= OUT_GRACE_MS) {
-      await takeOffline(req.app.get("io"), presence, "left");
-      return res.json({ live: null, reason: "left" });
+  const left = [];
+  // Each listing has its own spot: leaving one (e.g. the ground) doesn't end another (e.g. the shop) unless I left that too.
+  for (const presence of presences) {
+    const update = { lastSeenAt: new Date() };
+    if (isLat(lat) && isLng(lng) && !(presence.startsAt && presence.startsAt > new Date())) {
+      const away = distanceMeters([lng, lat], presence.location.coordinates) > presence.radius + GPS_SLACK_M;
+      if (!away) update.outSince = null;
+      else if (!presence.outSince) update.outSince = new Date();
+      else if (Date.now() - new Date(presence.outSince).getTime() >= OUT_GRACE_MS) {
+        // eslint-disable-next-line no-await-in-loop
+        await takeOffline(req.app.get("io"), presence, "left");
+        left.push(presence.activity);
+        continue;
+      }
     }
+    // eslint-disable-next-line no-await-in-loop
+    await Presence.updateOne({ _id: presence._id }, update);
   }
-  const next = await Presence.findOneAndUpdate({ _id: presence._id }, update, { new: true }).lean();
-  res.json({ live: mine(next) || null });
+  res.json({ lives: await myLives(req.userId), left });
 });
 
 /** The phone's geofence (Android app v1.0.14+) saw it leave the area, even with the app closed. */
+/* shortcut: the phone watches one spot (the newest listing's) and this ends every listing that has started;
+   fine while people go live for several things from one place; give each listing its own fence if not. */
 router.post("/left", requireAuth, async (req, res) => {
-  const presence = await Presence.findOne({ userId: req.userId }).lean();
   // Planned games aren't happening yet, so leaving doesn't count.
-  if (presence && !(presence.startsAt && presence.startsAt > new Date())) {
-    await takeOffline(req.app.get("io"), presence, "left");
-  }
-  res.json({ live: null });
+  const started = await Presence.find({ userId: req.userId, $or: [{ startsAt: null }, { startsAt: { $lte: new Date() } }] }).lean();
+  for (const presence of started) await takeOffline(req.app.get("io"), presence, "left"); // eslint-disable-line no-await-in-loop
+  res.json({ lives: await myLives(req.userId) });
 });
 
 const REPORTS_TO_REMOVE = 3;
@@ -184,7 +195,9 @@ router.post("/report", requireAuth, async (req, res) => {
     return res.status(400).json({ message: "Pick a listing to report." });
   }
   if (!reportAllowed(String(req.userId))) return res.status(429).json({ message: "Too many reports. Wait a minute." });
-  const presence = await Presence.findOne({ userId }).lean();
+  // Report the listing seen (body.activity); any of theirs if not given.
+  const activity = normalize(req.body.activity);
+  const presence = await Presence.findOne({ userId, ...(activity ? { activity } : {}) }).lean();
   if (!presence) return res.json({ ok: true, removed: true }); // already gone
 
   await NearbyReport.updateOne(
@@ -193,8 +206,12 @@ router.post("/report", requireAuth, async (req, res) => {
     { upsert: true }
   );
   const reports = await NearbyReport.countDocuments({ target: userId });
-  const removed = reports >= REPORTS_TO_REMOVE && (await takeOffline(req.app.get("io"), presence, "reported"));
-  res.json({ ok: true, removed: Boolean(removed) });
+  // Reported by 3 people: everything they're live for goes offline (reports are about the person/shop).
+  let removed = false;
+  if (reports >= REPORTS_TO_REMOVE) {
+    for (const p of await Presence.find({ userId }).lean()) removed = (await takeOffline(req.app.get("io"), p, "reported")) || removed; // eslint-disable-line no-await-in-loop
+  }
+  res.json({ ok: true, removed });
 });
 
 /** Who's live for an activity near a point, nearest first. */
@@ -229,15 +246,16 @@ router.get("/search", requireAuth, async (req, res) => {
 
 /* ------------------------------ requests ------------------------------ */
 
-/** Ask someone who's live (not a shop) to join. Body: { to, lat, lng } (lat/lng: where I am). */
+/** Ask someone who's live (not a shop) to join. Body: { to, activity, lat, lng } (lat/lng: where I am). */
 router.post("/requests", requireAuth, async (req, res) => {
   const { to, lat, lng } = req.body || {};
+  const activity = normalize(req.body?.activity);
   if (!mongoose.isValidObjectId(to)) return res.status(400).json({ message: "Pick someone to ask." });
   if (String(to) === String(req.userId)) return res.status(400).json({ message: "That's you." });
   if (!isLat(lat) || !isLng(lng)) return res.status(400).json({ message: "Your location couldn't be read." });
   if (!requestAllowed(String(req.userId))) return res.status(429).json({ message: "Too many requests. Wait a minute." });
 
-  const target = await Presence.findOne({ userId: to, ...liveNow() }).lean();
+  const target = await Presence.findOne({ userId: to, ...(activity ? { activity } : {}), ...liveNow() }).lean();
   if (!target) return res.status(404).json({ message: "They're not available any more." });
   if (target.kind === "shop") return res.status(400).json({ message: "Shops don't need a request. Message or call them." });
   const meters = distanceMeters([lng, lat], target.location.coordinates);
@@ -383,8 +401,8 @@ router.get("/admin/reports", requireAuth, requireNearbyAdmin, async (req, res) =
 /** Take someone offline now. */
 router.post("/admin/offline/:userId", requireAuth, requireNearbyAdmin, async (req, res) => {
   if (!mongoose.isValidObjectId(req.params.userId)) return res.status(404).json({ message: "Not found." });
-  const presence = await Presence.findOne({ userId: req.params.userId }).lean();
-  const removed = presence ? await takeOffline(req.app.get("io"), presence, "admin") : false;
+  let removed = false;
+  for (const p of await Presence.find({ userId: req.params.userId }).lean()) removed = (await takeOffline(req.app.get("io"), p, "admin")) || removed; // eslint-disable-line no-await-in-loop
   res.json({ ok: true, removed });
 });
 
