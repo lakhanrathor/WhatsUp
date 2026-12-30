@@ -1,4 +1,7 @@
 const User = require("../models/User");
+const Presence = require("../models/Presence");
+const { emitToUsers } = require("./realtime");
+const { pushNearbyMatch } = require("./push");
 
 /**
  * Nearby, shared by the routes and the live search screen.
@@ -102,7 +105,58 @@ function retract(io, userId, activity) {
   }
 }
 
+/* ------------------------------ auto-match ------------------------------ */
+
+const MATCH_KM = 3;
+const MATCH_COOLDOWN_MS = 60 * 60 * 1000;
+/* shortcut: in this server's memory (lost on restart, one server only); fine for a nudge. */
+const lastMatched = new Map(); // "userA|userB|activity" → time
+
+/** Whether this pair may be told about each other now (and records it). */
+function mayMatch(a, b, activity) {
+  const key = `${[String(a), String(b)].sort().join("|")}|${activity}`;
+  const now = Date.now();
+  if (now - (lastMatched.get(key) || 0) < MATCH_COOLDOWN_MS) return false;
+  lastMatched.set(key, now);
+  if (lastMatched.size > 5000) {
+    for (const [k, t] of lastMatched) if (now - t >= MATCH_COOLDOWN_MS) lastMatched.delete(k);
+  }
+  return true;
+}
+
+/**
+ * Someone just went live for a game: tell people already live nearby for the
+ * same thing ("Amit is also looking for cricket, 800 m away"). Shops don't match.
+ */
+async function autoMatch(io, presence) {
+  if (presence.kind !== "person") return 0;
+  const others = await Presence.find({
+    activity: presence.activity,
+    kind: "person",
+    userId: { $ne: presence.userId },
+    $or: [{ expiresAt: null }, { expiresAt: { $gt: new Date() } }],
+    location: { $nearSphere: { $geometry: presence.location, $maxDistance: MATCH_KM * 1000 } },
+  })
+    .limit(10)
+    .lean();
+  const fresh = others.filter((other) => mayMatch(presence.userId, other.userId, presence.activity));
+  if (!fresh.length) return 0;
+
+  const user = await User.findById(presence.userId).select(CARD_FIELDS).lean();
+  if (!user) return 0;
+  const activity = presence.activity.replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase());
+  for (const other of fresh) {
+    const meters = distanceMeters(other.location.coordinates, presence.location.coordinates);
+    const result = resultOf(presence, user, meters);
+    emitToUsers(io, [other.userId], "nearby:match", result);
+    const distance = result.meters < 1000 ? `${result.meters} m` : `${(result.meters / 1000).toFixed(1)} km`;
+    pushNearbyMatch(other.userId, { name: user.username, activity, distance }).catch(() => {});
+  }
+  return fresh.length;
+}
+
 module.exports = {
+  autoMatch,
   ACTIVITIES,
   MAX_KM,
   normalize,

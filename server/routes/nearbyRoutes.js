@@ -8,7 +8,7 @@ const User = require("../models/User");
 const { emitToUsers } = require("../lib/realtime");
 const { pushNearbyRequest } = require("../lib/push");
 const {
-  ACTIVITIES, MAX_KM, normalize, isLat, isLng, roundedMeters, distanceMeters, CARD_FIELDS, card, resultOf, announce, retract,
+  ACTIVITIES, MAX_KM, normalize, isLat, isLng, roundedMeters, distanceMeters, CARD_FIELDS, card, resultOf, announce, retract, autoMatch,
 } = require("../lib/nearby");
 
 const router = express.Router();
@@ -97,6 +97,8 @@ router.post("/live", requireAuth, async (req, res) => {
   const io = req.app.get("io");
   if (previous && previous.activity !== activity) retract(io, req.userId, previous.activity);
   announce(io, presence).catch(() => {});
+  // A new go-live (not just editing details) nudges people already live nearby for the same thing.
+  if (!previous || previous.activity !== activity) autoMatch(io, presence).catch(() => {});
   res.json({ live: mine(presence) });
 });
 

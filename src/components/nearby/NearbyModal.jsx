@@ -146,7 +146,9 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
       });
       localStorage.setItem("whatsup:nearbyMinutes", minutes === null ? "off" : String(minutes));
       onLiveChange(next);
-      setView("search");
+      // Show who's already live nearby for the same thing (shops don't need this).
+      if (next.kind === "person") runSearch(titleCase(next.activity));
+      else setView("search");
     } catch (error) {
       setNotice(`Couldn't go live. ${error.message}`);
     } finally {
@@ -407,7 +409,7 @@ export default function NearbyModal({ open, onClose, live, onLiveChange }) {
             />
           ))}
 
-          {search.status === "done" && shown.length > 0 && (
+          {search.status === "done" && shown.length > 0 && live?.activity !== search.activity.toLowerCase() && (
             <button type="button" className="btn btn--ghost btn--sm nearby-golive-link" onClick={() => setView("golive")}>
               Go live for {titleCase(search.activity)} too
             </button>

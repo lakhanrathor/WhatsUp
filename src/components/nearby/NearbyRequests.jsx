@@ -4,12 +4,13 @@ import Avatar from "../ui/Avatar";
 import { useChat } from "../../context/ChatContext";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
-import { formatDistance, nearbyApi, titleCase } from "../../lib/nearby";
+import { currentPosition, formatDistance, nearbyApi, titleCase } from "../../lib/nearby";
 
 /**
  * Nearby requests, wherever you are in the app:
  *  - someone asks to join you → "Accept / Decline" (also after opening the app from the notification);
- *  - your request was answered → a toast (tap it to message them).
+ *  - your request was answered → a toast (tap it to message them);
+ *  - someone nearby went live for the same thing as you → a toast (tap it to send them a request).
  */
 export default function NearbyRequests() {
   const { socket } = useSocket();
@@ -52,12 +53,31 @@ export default function NearbyRequests() {
         toast.info(`${name} can't make it`, "Try someone else nearby.");
       }
     };
+    const onMatch = (match) => {
+      const name = match.user?.username || "Someone";
+      toast.push({
+        title: `${name} is also looking for ${titleCase(match.activity)}`,
+        text: `${formatDistance(match.meters)} away. Tap to send a request.`,
+        tone: "info",
+        duration: 15000,
+        onClick: async () => {
+          try {
+            await nearbyApi.request(match.user._id, await currentPosition());
+            toast.success("Request sent", `${name} has 2 minutes to accept.`);
+          } catch (error) {
+            toast.error("Couldn't send the request", error.message);
+          }
+        },
+      });
+    };
     load();
-    socket.on("connect", load); // e.g. the app was opened from the notification
+    socket.on("connect", load);
+    socket.on("nearby:match", onMatch); // e.g. the app was opened from the notification
     socket.on("nearby:request", onRequest);
     socket.on("nearby:request-update", onUpdate);
     return () => {
       socket.off("connect", load);
+      socket.off("nearby:match", onMatch);
       socket.off("nearby:request", onRequest);
       socket.off("nearby:request-update", onUpdate);
     };

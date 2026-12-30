@@ -261,6 +261,19 @@ async function pushNearbyRequest(toId, { fromName, activity, distance, requestId
   });
 }
 
+/** Nearby auto-match: someone close by just went live for the same thing as you. */
+async function pushNearbyMatch(toId, { name, activity, distance }) {
+  const [user] = await tokensOf([toId]);
+  const tokens = user?.pushTokens || [];
+  if (!tokens.length) return;
+  await send(tokens, {
+    notification: { title: `${name} is also looking for ${activity}`, body: `${distance} away. Open WhatsNew to send a request.` },
+    data: { type: "nearby-match" },
+    ttlSeconds: 15 * 60,
+    androidNotification: { channelId: "messages", tag: `nearby-match:${activity}`, icon: "ic_launcher_brand_foreground", color: "#6366F1" },
+  });
+}
+
 const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stopped ringing
 
 /**
@@ -310,4 +323,4 @@ async function hasPushTokens(userId) {
   }
 }
 
-module.exports = { pushNearbyRequest, pushMessage, pushThreadMessage, pushReaction, pushSeen, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };
+module.exports = { pushNearbyMatch, pushNearbyRequest, pushMessage, pushThreadMessage, pushReaction, pushSeen, pushAppUpdate, pushCall, pushCallEnded, hasPushTokens };
