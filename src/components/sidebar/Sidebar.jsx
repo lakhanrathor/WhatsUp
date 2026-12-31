@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import ChatListItem from "./ChatListItem";
 import ProfileRow from "./ProfileRow";
 import Icon from "../ui/Icon";
@@ -96,6 +96,12 @@ export default function Sidebar({ onNewChat, onNewGroup, onOpenSettings, onShare
       chats.reduce((sum, chat) => sum + Number(chat.unreadCounts?.[user.id] || 0), 0),
     [chats, user.id]
   );
+
+  // The unread count on the installed desktop app's icon (not in the Android app: it has its own).
+  useEffect(() => {
+    if (!navigator.setAppBadge) return;
+    (unreadTotal > 0 ? navigator.setAppBadge(unreadTotal) : navigator.clearAppBadge()).catch(() => {});
+  }, [unreadTotal]);
 
   const confirmDelete = async () => {
     const count = selectedChatIds.length;

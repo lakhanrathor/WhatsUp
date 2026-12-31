@@ -43,6 +43,10 @@ self.addEventListener("push", (event) => {
   event.waitUntil(
     (async () => {
       const data = note.data || {};
+      // The unread count on the installed app's icon (taskbar / dock).
+      if (Number.isInteger(note.badge) && self.navigator.setAppBadge) {
+        await (note.badge > 0 ? self.navigator.setAppBadge(note.badge) : self.navigator.clearAppBadge()).catch(() => {});
+      }
       // A call answered/declined elsewhere: just take its ringing notification away.
       if (data.type === "call-ended" && !note.title) {
         const open = await self.registration.getNotifications({ tag: note.tag });
