@@ -3246,3 +3246,56 @@
 .composer__locked .btn {
   margin-left: auto;
 }
+
+/* Several files staged: a row of thumbnails, each removable. */
+.composer__attachments {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 6px var(--sp-2);
+  margin-bottom: var(--sp-2);
+  padding: var(--sp-2);
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  animation: pop-in var(--dur) var(--ease-spring);
+}
+
+.composer__attachments-strip {
+  grid-column: 1 / -1;
+  display: flex;
+  gap: 6px;
+  overflow-x: auto;
+}
+
+.composer__attachments-item {
+  position: relative;
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--r-sm);
+  overflow: hidden;
+  background: var(--surface-3, var(--surface));
+}
+
+.composer__attachments-item img,
+.composer__attachments-item video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.composer__attachments-remove {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  display: grid;
+  place-items: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--r-full);
+  background: rgb(0 0 0 / 0.6);
+  color: #fff;
+}

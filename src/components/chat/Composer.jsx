@@ -44,6 +44,7 @@ export default function Composer({
     replyTarget,
     setReplyTarget,
     pendingAttachment,
+    pendingAttachments,
     attachFile,
     clearAttachment,
     sendSavedSticker,
@@ -53,6 +54,7 @@ export default function Composer({
   const inputRef = useRef(null);
   const stopTimerRef = useRef(null);
   const fileRef = useRef(null);
+  const sentBatchRef = useRef(null); // the staged files a send already took
   /** Which `accept` filter the hidden input is currently using. */
   const [accept, setAccept] = useState(ACCEPT_ANY);
   const [attachMenuOpen, setAttachMenuOpen] = useState(false);
@@ -126,16 +128,9 @@ export default function Composer({
     const files = Array.from(clipboardData?.files || []);
     if (!files.length) return false;
 
-    const attached = attachFile(nameForPaste(files[0]));
+    const attached = attachFile(files.map(nameForPaste));
 
     if (attached) {
-      /* One attachment at a time, so say so rather than silently dropping the rest. */
-      if (files.length > 1) {
-        toast.info(
-          `Attached the first of ${files.length} files`,
-          "Send this one, then paste the next."
-        );
-      }
       // Focus the box so a caption can be typed straight away.
       inputRef.current?.focus();
     }
@@ -318,10 +313,10 @@ export default function Composer({
   };
 
   const onFileChosen = (event) => {
-    const file = event.target.files?.[0];
+    const files = Array.from(event.target.files || []);
     // Reset first so choosing the same file twice in a row still fires onChange.
     event.target.value = "";
-    if (file) attachFile(file);
+    if (files.length) attachFile(files);
   };
 
   const submit = async () => {
@@ -339,8 +334,19 @@ export default function Composer({
       box.focus();
     }
 
-    // sendMessage clears the shared draft (and the staged file) on success.
+    // A quick second tap still sees the same staged batch: never send it twice.
+    if (pendingAttachments.length && sentBatchRef.current === pendingAttachments) return;
+    sentBatchRef.current = pendingAttachments;
+    const [, ...more] = pendingAttachments;
+    if (more.length && scheduleDraft?.when) {
+      toast.info("Schedule one file at a time", "Remove the others, or send them now.");
+      return;
+    }
+
+    // sendMessage clears the shared draft (and the staged files) on success.
+    // The caption goes with the first file; the others follow, one message each, in order.
     const ok = await sendMessage(text);
+    for (const staged of more) await sendMessage("", { standalone: true, staged }); // eslint-disable-line no-await-in-loop
     // Sent from the docked emoji panel: stay in the panel rather than raising the keyboard over it.
     if (ok && !(emojiOpen && pickerDocked())) inputRef.current?.focus();
   };
@@ -529,7 +535,44 @@ export default function Composer({
         </div>
       )}
 
-      {pendingAttachment && (
+      {pendingAttachments.length > 1 && (
+        <div className="composer__attachments">
+          <div className="composer__attachments-strip">
+            {pendingAttachments.map((staged, index) => (
+              <div key={staged.previewUrl || `${staged.file.name}-${index}`} className="composer__attachments-item">
+                {staged.kind === "image" && <img src={staged.previewUrl} alt="" />}
+                {staged.kind === "video" && <video src={staged.previewUrl} muted playsInline />}
+                {staged.kind === "file" && <span className="composer__attachment-ext">{fileExtension(staged.file.name)}</span>}
+                <button
+                  type="button"
+                  className="composer__attachments-remove"
+                  onClick={() => clearAttachment(index)}
+                  disabled={sending}
+                  aria-label={`Remove ${staged.file.name}`}
+                  title="Remove"
+                >
+                  <Icon name="close" size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+          <span className="composer__attachment-meta">
+            {pendingAttachments.length} files · {formatBytes(pendingAttachments.reduce((sum, a) => sum + a.file.size, 0))} · each sent as its own message
+          </span>
+          <button
+            type="button"
+            className="composer__banner-clear"
+            onClick={() => clearAttachment()}
+            disabled={sending}
+            aria-label="Remove all attachments"
+            title="Remove all"
+          >
+            <Icon name="close" size={15} />
+          </button>
+        </div>
+      )}
+
+      {pendingAttachments.length === 1 && (
         <div className="composer__attachment">
           <div className="composer__attachment-thumb">
             {pendingAttachment.kind === "image" && (
@@ -563,7 +606,7 @@ export default function Composer({
           <button
             type="button"
             className="composer__banner-clear"
-            onClick={clearAttachment}
+            onClick={() => clearAttachment()}
             disabled={sending}
             aria-label="Remove attachment"
             title="Remove attachment"
@@ -576,6 +619,7 @@ export default function Composer({
       <input
         ref={fileRef}
         type="file"
+        multiple
         accept={accept}
         onChange={onFileChosen}
         className="sr-only"
@@ -636,7 +680,9 @@ export default function Composer({
           rows={1}
           value={text}
           placeholder={
-            pendingAttachment
+            pendingAttachments.length > 1
+              ? "Add a caption (goes with the first)…"
+              : pendingAttachment
               ? "Add a caption…"
               : visibility
                 ? "Write a message for your chosen audience…"

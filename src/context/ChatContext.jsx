@@ -50,6 +50,7 @@ import { useSocket } from "./SocketContext";
 import { useToast } from "./ToastContext";
 
 const ChatContext = createContext(null);
+const MAX_STAGED = 10; // files staged in the composer at once
 
 /** What a private reply says in toasts and notifications — never its text. */
 function privateReplyLabel(kind) {
@@ -88,7 +89,9 @@ export function ChatProvider({ children }) {
    * File staged in the composer, waiting to be sent:
    * `{ file, kind, previewUrl }`. Nothing is uploaded until send.
    */
-  const [pendingAttachment, setPendingAttachment] = useState(null);
+  /* Files staged in the composer (several at once, sent as one message each). */
+  const [pendingAttachments, setPendingAttachments] = useState([]);
+  const pendingAttachment = pendingAttachments[0] || null; // the one the caption goes with
 
   const [typingNames, setTypingNames] = useState([]);
   const [selectedMessageIds, setSelectedMessageIds] = useState([]);
@@ -115,6 +118,7 @@ export function ChatProvider({ children }) {
   /** Mirror of `chats` so callbacks can read it without re-binding. */
   const chatsRef = useRef([]);
   const pendingSeqRef = useRef(0);
+  const createdChatRef = useRef(null); // a 1:1 chat created by this send, before `chats` has it
   /** Tail of the outgoing-message queue, so sends reach the server in order. */
   const sendChainRef = useRef(Promise.resolve());
   const typingTimersRef = useRef(new Map());
@@ -451,33 +455,40 @@ export function ChatProvider({ children }) {
    * blob storage.
    */
   const attachFile = useCallback(
-    (file) => {
-      const verdict = checkFile(file);
-      if (!verdict.ok) {
-        toast.error("Can't attach that", verdict.reason);
-        return false;
+    (fileOrFiles) => {
+      const files = Array.isArray(fileOrFiles) ? fileOrFiles : [fileOrFiles];
+      const accepted = [];
+      for (const file of files) {
+        const verdict = checkFile(file);
+        if (!verdict.ok) {
+          toast.error(files.length > 1 ? `Can't attach ${file.name}` : "Can't attach that", verdict.reason);
+          continue;
+        }
+        const kind = attachmentKind(file.type);
+        // Only images and videos have anything worth previewing.
+        accepted.push({ file, kind, previewUrl: kind === "file" ? null : URL.createObjectURL(file) });
       }
+      if (!accepted.length) return false;
 
-      const kind = attachmentKind(file.type);
-
-      setPendingAttachment((current) => {
-        if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl);
-        return {
-          file,
-          kind,
-          // Only images and videos have anything worth previewing.
-          previewUrl: kind === "file" ? null : URL.createObjectURL(file),
-        };
+      setPendingAttachments((current) => {
+        const room = MAX_STAGED - current.length;
+        if (accepted.length > room) {
+          accepted.slice(Math.max(room, 0)).forEach((a) => a.previewUrl && URL.revokeObjectURL(a.previewUrl));
+          toast.info(`Up to ${MAX_STAGED} files at a time`, "Send these, then add the rest.");
+        }
+        return [...current, ...accepted.slice(0, Math.max(room, 0))];
       });
       return true;
     },
     [toast]
   );
 
-  const clearAttachment = useCallback(() => {
-    setPendingAttachment((current) => {
-      if (current?.previewUrl) URL.revokeObjectURL(current.previewUrl);
-      return null;
+  /** Remove one staged file (by position), or all of them. */
+  const clearAttachment = useCallback((index) => {
+    setPendingAttachments((current) => {
+      const drop = typeof index === "number" ? [current[index]] : current;
+      drop.forEach((a) => a?.previewUrl && URL.revokeObjectURL(a.previewUrl));
+      return typeof index === "number" ? current.filter((_, i) => i !== index) : [];
     });
   }, []);
 
@@ -536,10 +547,10 @@ export function ChatProvider({ children }) {
     [userId, getKeys]
   );
 
-  /** Read the staged file once, in the shape buildBody expects. */
-  const readPendingAttachment = useCallback(async () => {
-    if (!pendingAttachment) return null;
-    const { file, kind } = pendingAttachment;
+  /** Read a staged file once, in the shape buildBody expects. */
+  const readStaged = async (staged) => {
+    if (!staged) return null;
+    const { file, kind } = staged;
     return {
       bytes: await file.arrayBuffer(),
       fileName: file.name,
@@ -547,7 +558,8 @@ export function ChatProvider({ children }) {
       size: file.size,
       kind,
     };
-  }, [pendingAttachment]);
+  };
+  const readPendingAttachment = useCallback(() => readStaged(pendingAttachment), [pendingAttachment]);
 
   /**
    * @param {string} rawText
@@ -564,10 +576,13 @@ export function ChatProvider({ children }) {
     async (rawText, options = {}) => {
       const standalone = Boolean(options.standalone);
       const explicitAttachment = options.attachment || null;
+      /* One more of several staged files (the composer sends them one after another):
+         sent on its own, to the same audience, not as a reply. */
+      const extraStaged = options.staged || null;
       const text = (rawText || "").trim();
       // An attachment can be sent on its own, with no caption.
       if (!userId) return false;
-      if (!text && !explicitAttachment && (standalone || !pendingAttachment)) return false;
+      if (!text && !explicitAttachment && !extraStaged && (standalone || !pendingAttachment)) return false;
 
       const visibilityPayload = {
         visibilityType: visibility?.type || "all",
@@ -629,7 +644,9 @@ export function ChatProvider({ children }) {
          */
         let targetChat =
           chats.find((item) => sameId(item, chatId)) ||
-          (sameId(chatId, activeChatIdRef.current) ? activeChat : null);
+          (sameId(chatId, activeChatIdRef.current) ? activeChat : null) ||
+          // Created moments ago by the first of several files (state hasn't caught up).
+          (sameId(createdChatRef.current, chatId) ? createdChatRef.current : null);
 
         if (!chatId) {
           if (!draftPartner) {
@@ -639,6 +656,7 @@ export function ChatProvider({ children }) {
           const created = await chatApi.createPrivate(userId, id(draftPartner));
           chatId = id(created);
           targetChat = created;
+          createdChatRef.current = created;
           setActiveChatId(chatId);
           activeChatIdRef.current = chatId;
           setDraftPartner(null);
@@ -654,14 +672,15 @@ export function ChatProvider({ children }) {
         const tempId = `pending:${pendingSeqRef.current}`;
         const clientId = `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`;
         const stagedVisibility = visibility;
-        const stagedReply = replyTarget;
+        const stagedReply = extraStaged ? null : replyTarget;
         const stagedAttachment = standalone ? null : pendingAttachment;
 
         /* Read the file before the composer is cleared below, since clearing
            revokes the preview URL the staged object holds. An explicit
            attachment (a saved sticker) wins over anything staged. */
         const outgoingAttachment =
-          explicitAttachment || (standalone ? null : await readPendingAttachment());
+          explicitAttachment ||
+          (extraStaged ? await readStaged(extraStaged) : standalone ? null : await readPendingAttachment());
 
         insertMessage({
           _id: tempId,
@@ -683,7 +702,7 @@ export function ChatProvider({ children }) {
              waiting for the upload to finish and the CDN to serve it back. */
           ...(outgoingAttachment
             ? {
-                attachmentUrl: stagedAttachment?.previewUrl || "",
+                attachmentUrl: stagedAttachment?.previewUrl || extraStaged?.previewUrl || "",
                 attachmentMimeType: outgoingAttachment.mimeType,
                 attachmentFileName: outgoingAttachment.fileName,
                 attachmentSize: outgoingAttachment.size,
@@ -698,7 +717,8 @@ export function ChatProvider({ children }) {
         setReplyTarget(null);
         if (!standalone) {
           setComposerText("");
-          setPendingAttachment(null);
+          // Not revoked: the bubbles show these previews until the uploads finish.
+          setPendingAttachments([]);
         }
 
         /* The bubble is on screen, so the next message can be written and sent
@@ -1826,6 +1846,7 @@ export function ChatProvider({ children }) {
       replyTarget,
       setReplyTarget,
       pendingAttachment,
+      pendingAttachments,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
@@ -1895,6 +1916,7 @@ export function ChatProvider({ children }) {
       composerText,
       replyTarget,
       pendingAttachment,
+      pendingAttachments,
       typingNames,
       selectedMessageIds,
       selectedChatIds,
