@@ -1,4 +1,5 @@
 import { memo, useCallback, useMemo, useRef, useState } from "react";
+import { hasInfo, showMessageInfo } from "../modals/MessageInfoModal";
 import Avatar from "../ui/Avatar";
 import Icon from "../ui/Icon";
 import MessageReactions from "./MessageReactions";
@@ -664,6 +665,20 @@ function MessageRow({
             >
               <Icon name="forward" size={15} />
             </button>
+            {hasInfo(message, userId) && (
+              <button
+                type="button"
+                className="icon-btn icon-btn--sm"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  showMessageInfo(message);
+                }}
+                aria-label="Message info: who received and read it"
+                title="Info"
+              >
+                <Icon name="info" size={15} />
+              </button>
+            )}
             {canWatch(message, userId) && (
               <button
                 type="button"

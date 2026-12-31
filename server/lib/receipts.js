@@ -52,8 +52,9 @@ function announce(io, kind, containerId, senders, event, payload) {
 async function delivered(kindName, io, { containerId, messageId, userId }) {
   const kind = KINDS[kindName];
   const message = await kind.Model.findOneAndUpdate(
-    { _id: messageId, [kind.key]: containerId, senderId: { $ne: userId }, status: "sent" },
-    { $addToSet: { deliveredTo: userId } },
+    // Only the first ack from this person counts (and records when).
+    { _id: messageId, [kind.key]: containerId, senderId: { $ne: userId }, status: "sent", deliveredTo: { $ne: userId }, hiddenFor: { $ne: userId } },
+    { $addToSet: { deliveredTo: userId }, $push: { deliveredTimes: { user: userId, at: new Date() } } },
     { new: true, projection: RECEIPT_FIELDS }
   );
   if (!message) return;
@@ -77,14 +78,21 @@ async function read(kindName, io, { containerId, userId }) {
     senderId: { $ne: userId },
     status: { $ne: "read" },
     readBy: { $ne: userId },
+    // Hidden from me (e.g. sent while I had them blocked): never "read" by me.
+    hiddenFor: { $ne: userId },
   })
     .select("_id")
     .lean();
   if (!unseen.length) return;
 
   const ids = unseen.map((message) => message._id);
-  // Reading a message means it was delivered too.
-  await kind.Model.updateMany({ _id: { $in: ids } }, { $addToSet: { readBy: userId, deliveredTo: userId } });
+  // Reading a message means it was delivered too. `$ne` guards keep one time per person.
+  const at = new Date();
+  await kind.Model.updateMany({ _id: { $in: ids }, deliveredTo: { $ne: userId } }, { $push: { deliveredTimes: { user: userId, at } } });
+  await kind.Model.updateMany(
+    { _id: { $in: ids }, readBy: { $ne: userId } },
+    { $addToSet: { readBy: userId, deliveredTo: userId }, $push: { readTimes: { user: userId, at } } }
+  );
 
   const [container, messages] = await Promise.all([
     kind.loadContainer(containerId),

@@ -3,6 +3,7 @@ import { useLive } from "../../context/LiveContext";
 import { useCallback, useEffect, useRef, useState } from "react";
 import CallOverlay from "./CallOverlay";
 import ChatHeader from "./ChatHeader";
+import MessageInfoModal from "../modals/MessageInfoModal";
 import Composer from "./Composer";
 import EncryptionNotice from "./EncryptionNotice";
 import MessageList from "./MessageList";
@@ -345,6 +346,7 @@ export default function ChatView({
         onOpenScheduledList={onOpenScheduledList}
       />
       {liveHere && <LiveControls />}
+      <MessageInfoModal />
     </main>
   );
 }

@@ -4,6 +4,7 @@ const Chat = require("../models/Chat");
 const Message = require("../models/Message");
 const ScheduledMessage = require("../models/ScheduledMessage");
 const { broadcastMessage, idOf } = require("../lib/realtime");
+const { hasBlocked } = require("../lib/blocks");
 
 /**
  * Runs on an interval from server.js: turns due scheduled messages into real
@@ -38,6 +39,15 @@ async function processScheduledMessages(io) {
       const chat = await Chat.findById(claimed.chatId);
       if (!chat) continue;
 
+      // Same blocking rules as a live message (see send-message).
+      const senderId = idOf(claimed.senderId);
+      const other = chat.type === "private" ? (chat.members || []).map(idOf).find((m) => m !== senderId) : null;
+      if (other && (await hasBlocked(senderId, other))) {
+        await ScheduledMessage.updateOne({ _id: claimed._id }, { status: "cancelled" });
+        continue;
+      }
+      const blockedMe = Boolean(other) && (await hasBlocked(other, senderId));
+
       const message = new Message({
         chatId: claimed.chatId,
         senderId: claimed.senderId,
@@ -45,6 +55,7 @@ async function processScheduledMessages(io) {
         visibleTo: claimed.visibleTo || [],
         status: "sent",
         createdAt: new Date(),
+        hiddenFor: blockedMe ? [other] : [],
       });
 
       /* Carry the sealed body across untouched — the worker has no keys and
@@ -78,14 +89,14 @@ async function processScheduledMessages(io) {
       /* Keep the chat list accurate: unread counts + last message. */
       (chat.members || []).forEach((member) => {
         const memberId = idOf(member);
-        if (memberId === idOf(claimed.senderId)) return;
+        if (memberId === senderId || (blockedMe && memberId === other)) return;
         const current = chat.unreadCounts.get(memberId) || 0;
         chat.unreadCounts.set(memberId, current + 1);
       });
 
       chat.lastMessage = message._id;
       chat.updatedAt = new Date();
-      chat.hiddenFor = [];
+      chat.hiddenFor = blockedMe ? (chat.hiddenFor || []).filter((m) => idOf(m) === other) : [];
       await chat.save();
 
       const created = await Message.findById(message._id).populate(

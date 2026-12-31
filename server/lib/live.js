@@ -2,6 +2,7 @@ const mongoose = require("mongoose");
 const Chat = require("../models/Chat");
 const User = require("../models/User");
 const { userRoom } = require("./realtime");
+const { hasBlocked } = require("./blocks");
 
 /**
  * Signalling for "video chat": silent camera video behind a 1:1 conversation.
@@ -54,7 +55,7 @@ function registerLiveHandlers(io, socket, onlineUsers) {
       const chatId = String(payload.chatId || "");
       if (!to || to === me() || !short(liveId, 128) || sessions.has(liveId)) return;
       if (!(await sharedPrivateChat(chatId, me(), to))) return;
-      if (!onlineUsers.has(to)) {
+      if (!onlineUsers.has(to) || (await hasBlocked(to, me())) || (await hasBlocked(me(), to))) {
         socket.emit("live:unavailable", { liveId });
         return;
       }

@@ -16,6 +16,13 @@ new mongoose.Schema({
         default:null
     },
 
+    /** People this user blocked. Private to them: never selected unless asked for. */
+    blocked:{
+        type:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
+        select:false,
+        default:[]
+    },
+
     /** Nearby: checked in person by the app's admin, shown as a "Verified" badge. */
     nearbyVerified:{
         type:Boolean,

@@ -37,6 +37,7 @@ const { pushReaction } = require("../lib/push");
 const { fail } = require("../lib/respond");
 const requireAuth = require("../middleware/auth");
 const { markDelivered } = require("../lib/receipts");
+const { hasBlocked, forget, syncPresence } = require("../lib/blocks");
 
 const router = express.Router();
 
@@ -292,7 +293,7 @@ router.post("/send-message", async (req, res) => {
        response, and the quoted message for a reply. */
     const [chat, senderDoc, quotedDoc] = await Promise.all([
       Chat.findById(chatId),
-      User.findById(senderId).select(MEMBER_FIELDS),
+      User.findById(senderId).select(`${MEMBER_FIELDS} +blocked`), // blocked: who must not get my photo below
       replyTo
         ? Message.findById(replyTo).populate("senderId", "username profilePic")
         : null,
@@ -346,6 +347,14 @@ router.post("/send-message", async (req, res) => {
       }
     }
 
+    /* Blocking (1:1 only). I blocked them: unblock first. They blocked me: it's kept
+       for me only and never reaches them (they aren't told, I see one tick). */
+    const other = chat.type === "private" ? (chat.members || []).map(idOf).find((m) => m !== senderId) : null;
+    const [iBlocked, blockedMe] = other
+      ? await Promise.all([hasBlocked(senderId, other), hasBlocked(other, senderId)])
+      : [false, false];
+    if (iBlocked) return res.status(403).json({ message: "You blocked this person. Unblock them to send a message." });
+
     /* A reply may only quote a message from the same conversation. */
     const quoted = quotedDoc;
     if (replyTo) {
@@ -364,6 +373,7 @@ router.post("/send-message", async (req, res) => {
       status: "sent",
       replyTo: quoted ? quoted._id : null,
       forwarded: Boolean(forwarded),
+      hiddenFor: blockedMe ? [other] : [],
     });
 
     applyEncryptedPayload(message, {
@@ -379,15 +389,15 @@ router.post("/send-message", async (req, res) => {
     /* Bump unread counts for everyone but the sender. */
     (chat.members || []).forEach((member) => {
       const memberId = idOf(member);
-      if (memberId === String(senderId)) return;
+      if (memberId === String(senderId) || (blockedMe && memberId === other)) return;
       const current = chat.unreadCounts.get(memberId) || 0;
       chat.unreadCounts.set(memberId, current + 1);
     });
 
     chat.lastMessage = message._id;
     chat.updatedAt = new Date();
-    // A new message brings the conversation back for anyone who removed it.
-    chat.hiddenFor = [];
+    // A new message brings the conversation back for anyone who removed it (not for whoever blocked the sender).
+    chat.hiddenFor = blockedMe ? (chat.hiddenFor || []).filter((m) => idOf(m) === other) : [];
     // The message's id exists before it's saved, so both writes go out together.
     await Promise.all([message.save(), chat.save()]);
 
@@ -403,6 +413,7 @@ router.post("/send-message", async (req, res) => {
       // Lets the sender's app swap its draft for this live copy (slow networks).
       clientId: typeof clientId === "string" && clientId.length <= 64 ? clientId : undefined,
     });
+    if (senderDoc) senderDoc.blocked = undefined; // only needed for the fan-out
 
     // The sender gets their own envelope back so their copy renders immediately.
     return res.status(201).json(projectMessage(created, senderId));
@@ -440,6 +451,75 @@ router.post("/delivered", async (req, res) => {
  * encrypted; envelopes for anyone who can't see the message are dropped, so a
  * reaction never reaches further than the message it's on.
  */
+/* ------------------------------ message info ----------------------------- */
+
+/** "Message info": who got my message and who read it, and when. Only its sender may ask. */
+router.get("/message-info/:messageId", async (req, res) => {
+  try {
+    if (!mongoose.isValidObjectId(req.params.messageId)) return res.status(404).json({ message: "Message not found." });
+    const message = await Message.findById(req.params.messageId)
+      .select("+deliveredTimes +readTimes chatId senderId visibilityType visibleTo encrypted envelopes.user deliveredTo readBy createdAt callInfo")
+      .lean();
+    if (!message || idOf(message.senderId) !== req.userId) return res.status(404).json({ message: "Message not found." });
+    const chat = await Chat.findById(message.chatId).select("type members activeMembers removedMembers").lean();
+    if (!chat) return res.status(404).json({ message: "Message not found." });
+
+    /* Its audience, ignoring hiddenFor: someone who deleted it for themselves still read it,
+       and someone who blocked me shows as "not delivered", same as the single tick. */
+    const recipients = audienceFor(chat, { ...message, hiddenFor: [] }).filter((u) => u !== req.userId);
+    const users = await User.find({ _id: { $in: recipients } }).select("username profilePic").lean();
+    const timeOf = (list, user) => (list || []).find((t) => idOf(t.user) === String(user._id))?.at || null;
+    const has = (list, user) => (list || []).some((u) => idOf(u) === String(user._id));
+
+    return res.json({
+      sentAt: message.createdAt,
+      recipients: users.map((user) => ({
+        user: { _id: user._id, username: user.username, profilePic: user.profilePic },
+        // Times are recorded from this version on; older messages only know whether it happened.
+        delivered: has(message.deliveredTo, user),
+        deliveredAt: timeOf(message.deliveredTimes, user),
+        read: has(message.readBy, user),
+        readAt: timeOf(message.readTimes, user),
+      })),
+    });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* -------------------------------- blocking -------------------------------- */
+
+/** People I blocked. */
+router.get("/blocked", async (req, res) => {
+  try {
+    const me = await User.findById(req.userId).select("+blocked").populate("blocked", "username profilePic").lean();
+    return res.json((me?.blocked || []).map((u) => ({ _id: u._id, username: u.username, profilePic: u.profilePic })));
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/** Block or unblock someone. Body: { userId, blocked: true | false }. They aren't told. */
+router.put("/block", async (req, res) => {
+  try {
+    const { userId, blocked } = req.body || {};
+    if (!mongoose.isValidObjectId(userId) || String(userId) === req.userId || typeof blocked !== "boolean") {
+      return res.status(400).json({ message: "Pick someone to block or unblock." });
+    }
+    if (!(await User.exists({ _id: userId }))) return res.status(404).json({ message: "User not found." });
+    await User.updateOne({ _id: req.userId }, blocked ? { $addToSet: { blocked: userId } } : { $pull: { blocked: userId } });
+    forget(req.userId, userId);
+    const io = req.app.get("io");
+    syncPresence(io, req.app.get("onlineUsers"), req.userId, userId, blocked);
+    // Their chat list reloads, so my photo and "about" change for them without a hint why.
+    const shared = await Chat.findOne({ type: "private", members: { $all: [req.userId, userId], $size: 2 } }).select("_id").lean();
+    if (shared) emitToUsers(io, [String(userId)], "chat:refresh", { chatId: String(shared._id) });
+    return res.json({ userId: String(userId), blocked });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
 /**
  * The bell: notify me once when my message is seen. Only its sender can set it,
  * and it's never sent to anyone, so the other person can't tell.
@@ -477,6 +557,12 @@ router.post("/react", async (req, res) => {
     if (!audience.includes(userId) || !isReadableBy(message, userId, removalCutoff(chat, userId))) {
       return res.status(403).json({ message: "You can't react to this message." });
     }
+
+    /* Blocked by the author: in a 1:1 chat it's dropped silently (like their messages);
+       in a group it stays for everyone else but never notifies the author. */
+    const authorId = idOf(message.senderId);
+    const blockedByAuthor = authorId !== userId && (await hasBlocked(authorId, userId));
+    if (blockedByAuthor && chat.type === "private") return res.json({ ok: true });
 
     let reaction = null;
     if (!remove) {
@@ -520,7 +606,7 @@ router.post("/react", async (req, res) => {
     });
 
     // Wake the message's author, unless they reacted to their own message.
-    if (reaction && senderId !== userId && audience.includes(senderId)) {
+    if (reaction && senderId !== userId && audience.includes(senderId) && !blockedByAuthor) {
       pushReaction(senderId, { chat, reactorName });
     }
 

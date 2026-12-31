@@ -46,6 +46,10 @@ default:"sent"
 deliveredTo:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 readBy:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 
+/** When each person received / read it, for "Message info" (the sender only; never sent with messages). */
+deliveredTimes:{ type:[{ user:{ type:mongoose.Schema.Types.ObjectId, ref:"User" }, at:Date, _id:false }], select:false, default:undefined },
+readTimes:{ type:[{ user:{ type:mongoose.Schema.Types.ObjectId, ref:"User" }, at:Date, _id:false }], select:false, default:undefined },
+
 /** Participants who deleted it for themselves ("Delete for me"). */
 hiddenFor:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 

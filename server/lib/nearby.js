@@ -2,6 +2,7 @@ const User = require("../models/User");
 const Presence = require("../models/Presence");
 const { emitToUsers } = require("./realtime");
 const { pushNearbyMatch } = require("./push");
+const { blockedEitherWay } = require("./blocks");
 
 /**
  * Nearby, shared by the routes and the live search screen.
@@ -191,7 +192,8 @@ async function autoMatch(io, presence) {
   })
     .limit(10)
     .lean();
-  const fresh = others.filter((other) => mayMatch(presence.userId, other.userId, presence.activity));
+  const blocked = await blockedEitherWay(presence.userId);
+  const fresh = others.filter((other) => !blocked.includes(String(other.userId)) && mayMatch(presence.userId, other.userId, presence.activity));
   if (!fresh.length) return 0;
 
   const user = await User.findById(presence.userId).select(CARD_FIELDS).lean();

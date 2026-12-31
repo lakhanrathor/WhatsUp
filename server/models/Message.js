@@ -86,6 +86,10 @@ seenWatch:{
 deliveredTo:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 readBy:[{ type:mongoose.Schema.Types.ObjectId, ref:"User" }],
 
+/** When each person received / read it, for "Message info" (the sender only; never sent with messages). */
+deliveredTimes:{ type:[{ user:{ type:mongoose.Schema.Types.ObjectId, ref:"User" }, at:Date, _id:false }], select:false, default:undefined },
+readTimes:{ type:[{ user:{ type:mongoose.Schema.Types.ObjectId, ref:"User" }, at:Date, _id:false }], select:false, default:undefined },
+
 /**
  * Selective visibility. For encrypted messages the envelopes are what actually
  * enforce the audience; these two fields remain so the UI can label a message

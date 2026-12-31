@@ -5,6 +5,7 @@ const requireAuth = require("../middleware/auth");
 const Presence = require("../models/Presence");
 const NearbyRequest = require("../models/NearbyRequest");
 const User = require("../models/User");
+const { blockedEitherWay } = require("../lib/blocks");
 const Chat = require("../models/Chat");
 const NearbyReport = require("../models/NearbyReport");
 const { emitToUsers, notifyChatChanged } = require("../lib/realtime");
@@ -232,7 +233,8 @@ router.get("/search", requireAuth, async (req, res) => {
         near: { type: "Point", coordinates: [lng, lat] },
         distanceField: "meters",
         maxDistance: km * 1000,
-        query: { activity, userId: { $ne: new mongoose.Types.ObjectId(String(req.userId)) }, ...liveNow() },
+        // Not me, and nobody I blocked or who blocked me.
+        query: { activity, userId: { $nin: [req.userId, ...(await blockedEitherWay(req.userId))].map((id) => new mongoose.Types.ObjectId(String(id))) }, ...liveNow() },
         spherical: true,
       },
     },
@@ -255,7 +257,8 @@ router.post("/requests", requireAuth, async (req, res) => {
   if (!isLat(lat) || !isLng(lng)) return res.status(400).json({ message: "Your location couldn't be read." });
   if (!requestAllowed(String(req.userId))) return res.status(429).json({ message: "Too many requests. Wait a minute." });
 
-  const target = await Presence.findOne({ userId: to, ...(activity ? { activity } : {}), ...liveNow() }).lean();
+  const blocked = (await blockedEitherWay(req.userId)).includes(String(to));
+  const target = blocked ? null : await Presence.findOne({ userId: to, ...(activity ? { activity } : {}), ...liveNow() }).lean();
   if (!target) return res.status(404).json({ message: "They're not available any more." });
   if (target.kind === "shop") return res.status(400).json({ message: "Shops don't need a request. Message or call them." });
   const meters = distanceMeters([lng, lat], target.location.coordinates);

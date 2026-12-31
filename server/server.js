@@ -32,6 +32,7 @@ const { registerLiveHandlers } = require("./lib/live");
 const { registerMusicHandlers } = require("./lib/music");
 const { registerNearbyHandlers, sweep: sweepNearby } = require("./lib/nearby");
 const { markDelivered, markRead, markThreadDelivered, markThreadRead } = require("./lib/receipts");
+const { hasBlocked, blockedEitherWay, hideBlockersProfiles } = require("./lib/blocks");
 const { runMigrations } = require("./lib/migrations");
 const { latestRelease, startUpdateWatcher } = require("./lib/appRelease");
 
@@ -115,6 +116,7 @@ app.use("/api", async (req, res, next) => {
 
 /* ----------------------------- API routes ------------------------------- */
 
+app.use("/api", hideBlockersProfiles);
 app.use("/api/auth", authRoutes);
 app.use("/api/chat", chatRoutes);
 app.use("/api/thread", threadRoutes);
@@ -405,6 +407,7 @@ connectToMongo();
 
 /** userId -> number of open sockets (a user can have several tabs/devices). */
 const onlineUsers = new Map();
+app.set("onlineUsers", onlineUsers); // the block route updates online status right away
 
 function markOnline(userId) {
   const count = onlineUsers.get(userId) || 0;
@@ -454,15 +457,19 @@ io.on("connection", (socket) => {
   const currentUserId = socket.data.userId;
 
   socket.join(userRoom(currentUserId));
+  /* Online status skips people I blocked and people who blocked me, both ways. */
+  const hiddenFrom = () => blockedEitherWay(currentUserId).catch(() => []);
+  const sendPresenceList = async () => {
+    const hide = new Set(await hiddenFrom());
+    socket.emit("presence:list", Array.from(onlineUsers.keys()).filter((id) => !hide.has(String(id))));
+  };
   if (markOnline(currentUserId)) {
-    socket.broadcast.emit("presence:online", currentUserId);
+    hiddenFrom().then((hide) => socket.broadcast.except(hide.map(userRoom)).emit("presence:online", currentUserId));
   }
-  socket.emit("presence:list", Array.from(onlineUsers.keys()));
+  sendPresenceList();
 
   /* Kept so older clients don't error; the id they send is ignored. */
-  socket.on("register", () => {
-    socket.emit("presence:list", Array.from(onlineUsers.keys()));
-  });
+  socket.on("register", sendPresenceList);
 
   /* Chat rooms and chat events are for members only. Membership is checked once
      per chat per connection and remembered. */
@@ -534,6 +541,10 @@ io.on("connection", (socket) => {
 
   socket.on("typing", async (data = {}) => {
     if (!(await inChat(data.chatId))) return;
+    // Someone who blocked me doesn't see me typing.
+    const chat = await Chat.findById(data.chatId).select("type members").lean().catch(() => null);
+    const other = chat?.type === "private" && chat.members.map(String).find((m) => m !== String(currentUserId));
+    if (other && (await hasBlocked(other, currentUserId))) return;
     socket.to(String(data.chatId)).emit("user-typing", {
       chatId: String(data.chatId),
       username: data.username,
@@ -572,7 +583,7 @@ io.on("connection", (socket) => {
 
   socket.on("disconnect", () => {
     if (currentUserId && markOffline(currentUserId)) {
-      socket.broadcast.emit("presence:offline", currentUserId);
+      hiddenFrom().then((hide) => socket.broadcast.except(hide.map(userRoom)).emit("presence:offline", currentUserId));
     }
   });
 

@@ -76,7 +76,8 @@ function emitToUsers(io, userIds, event, payload) {
  * The sender always sees their own message.
  */
 function audienceFor(chat, message) {
-  const memberIds = activeMembersOf(chat).map(idOf);
+  const hidden = new Set((message.hiddenFor || []).map(idOf));
+  const memberIds = activeMembersOf(chat).map(idOf).filter((id) => !hidden.has(id));
   const senderId = idOf(message.senderId);
   const listed = (message.visibleTo || []).map(idOf);
 
@@ -154,10 +155,13 @@ function broadcastMessage(io, chat, message, sender, { push = true, clientId } =
       ])
     );
 
+    // People the sender blocked get the default picture, like everywhere else.
+    const noPhoto = new Set((senderDoc?.blocked || []).map(idOf));
     audience.forEach((userId) => {
       const id = idOf(userId);
       emitToUsers(io, [id], "receive-message", {
         ...base,
+        senderProfilePic: noPhoto.has(id) ? null : base.senderProfilePic,
         ciphertext: message.ciphertext,
         iv: message.iv,
         ephemeralPublicKey: message.ephemeralPublicKey,
@@ -171,7 +175,8 @@ function broadcastMessage(io, chat, message, sender, { push = true, clientId } =
   // Members who can't read this particular message may still need their chat
   // list re-sorted; their own list request filters the message out server-side.
   const members = (chat.members || []).map(idOf);
-  const uninformed = members.filter((id) => !audience.includes(id));
+  const hidden = new Set((message.hiddenFor || []).map(idOf));
+  const uninformed = members.filter((id) => !audience.includes(id) && !hidden.has(id));
   emitToUsers(io, uninformed, "chat:refresh", { chatId: String(chat._id) });
 
   // Wake recipients' phones. Only the audience, never the sender.

@@ -7,7 +7,8 @@ import EmojiPicker from "./EmojiPicker";
 import { useChat } from "../../context/ChatContext";
 import { useToast } from "../../context/ToastContext";
 import { sameId, scheduleStamp } from "../../lib/format";
-import { sendPermission } from "../../lib/chat";
+import { chatPartner, sendPermission } from "../../lib/chat";
+import { useBlocked } from "../../lib/blocks";
 import {
   ACCEPT_ANY,
   ACCEPT_MEDIA,
@@ -391,6 +392,27 @@ export default function Composer({
     }
     onOpenAudience();
   };
+
+  /* I blocked them: no typing until I unblock (the server refuses too). */
+  const { isBlocked, setBlocked } = useBlocked();
+  const partner = chat && !isGroup ? chatPartner(chat, userId) : null;
+  if (partner && isBlocked(partner._id)) {
+    return (
+      <div className="composer">
+        <div className="composer__locked">
+          <Icon name="ban" size={18} />
+          <span>You blocked {partner.username}.</span>
+          <button
+            type="button"
+            className="btn btn--secondary btn--sm"
+            onClick={() => setBlocked(partner._id, false).catch((error) => toast.error("Couldn't unblock", error.message))}
+          >
+            Unblock
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   if (!permission.allowed) {
     return (

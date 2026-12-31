@@ -1262,3 +1262,14 @@ button.user-row:active {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
 }
+
+/* Message info: Read by / Delivered to / Not delivered yet */
+.msg-info__section + .msg-info__section {
+  margin-top: 12px;
+}
+
+.msg-info__error {
+  padding: 12px 4px;
+  color: var(--text-3);
+  font-size: var(--text-sm);
+}

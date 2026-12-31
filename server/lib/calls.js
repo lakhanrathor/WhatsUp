@@ -2,6 +2,7 @@ const User = require("../models/User");
 const { userRoom } = require("./realtime");
 const { pushCall, pushCallEnded, hasPushTokens } = require("./push");
 const { recordCall } = require("./callLog");
+const { hasBlocked } = require("./blocks");
 
 /**
  * Signalling relay for 1:1 voice calls.
@@ -59,6 +60,12 @@ async function ring(io, socket, onlineUsers, payload = {}) {
      running older code can't start one. Not recorded in the chat — nobody rang. */
   if (payload.media === "video" && process.env.VIDEO_CALLS === "off") {
     socket.emit("call:unavailable", { callId, reason: "video-off" });
+    return;
+  }
+
+  /* Blocked either way: it never rings, and the caller just sees "unavailable", as if offline. Not recorded. */
+  if ((await hasBlocked(to, from)) || (await hasBlocked(from, to))) {
+    socket.emit("call:unavailable", { callId, reason: "offline" });
     return;
   }
 

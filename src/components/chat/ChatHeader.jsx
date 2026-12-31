@@ -10,6 +10,8 @@ import { hasPhoto, isAvatarTarget, usePhotoViewer } from "../../context/PhotoVie
 import { useLive } from "../../context/LiveContext";
 import { canWatch, useSeenWatch } from "../../lib/seenWatch";
 import { useCall } from "../../context/CallContext";
+import { hasInfo, showMessageInfo } from "../modals/MessageInfoModal";
+import { useBlocked } from "../../lib/blocks";
 import { id, sameId } from "../../lib/format";
 import { useSocket } from "../../context/SocketContext";
 import { useToast } from "../../context/ToastContext";
@@ -53,6 +55,7 @@ export default function ChatHeader({
   } = useChat();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const { isBlocked, setBlocked } = useBlocked();
 
   const isGroup = chat?.type === "group";
   const partner = chat ? chatPartner(chat, userId) : draftPartner;
@@ -205,6 +208,27 @@ export default function ChatHeader({
     if (choice) deleteSelectedMessages(choice);
   };
 
+  const blocked = !isGroup && isBlocked(partner?._id);
+  const toggleBlock = async () => {
+    setMenuOpen(false);
+    if (!blocked) {
+      const ok = await dialog.confirm({
+        title: `Block ${name}?`,
+        message: "Their messages and calls won't reach you, and you won't see each other on Nearby. They won't be told.",
+        confirmLabel: "Block",
+        tone: "danger",
+        icon: "ban",
+      });
+      if (!ok) return;
+    }
+    try {
+      await setBlocked(partner._id, !blocked);
+      toast.success(blocked ? `${name} unblocked` : `${name} blocked`);
+    } catch (error) {
+      toast.error("Couldn't do that", error.message);
+    }
+  };
+
   const removeThisChat = async () => {
     setMenuOpen(false);
     const ok = await dialog.confirm({
@@ -222,6 +246,7 @@ export default function ChatHeader({
   const seenWatch = useSeenWatch();
   const watchable = selectionCount === 1 ? messages.find((m) => id(m) === selectedMessageIds[0]) : null;
   const canBell = canWatch(watchable, userId);
+  const canInfo = hasInfo(watchable, userId);
   const bellOn = canBell && seenWatch.isWatching(watchable);
   const toggleBell = async () => {
     try {
@@ -254,6 +279,20 @@ export default function ChatHeader({
           <span className="panel-head__sub">Tap more messages to add them</span>
         </div>
         <div className="panel-head__actions">
+          {canInfo && (
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                showMessageInfo(watchable);
+                clearMessageSelection();
+              }}
+              aria-label="Message info: who received and read it"
+              title="Info"
+            >
+              <Icon name="info" size={18} />
+            </button>
+          )}
           {canBell && (
             <button
               type="button"
@@ -357,7 +396,7 @@ export default function ChatHeader({
             )}
           </button>
         )}
-        {!isSelf && (
+        {!isSelf && !blocked && (
         <>
         <button
           type="button"
@@ -447,6 +486,15 @@ export default function ChatHeader({
               >
                 {liveOnHere ? "Stop video chat" : "Video chat"}
               </MenuItem>
+            )}
+
+            {!isGroup && !isSelf && partner && (
+              <>
+                <MenuSeparator />
+                <MenuItem icon="ban" danger={!blocked} onClick={toggleBlock}>
+                  {blocked ? "Unblock" : "Block"}
+                </MenuItem>
+              </>
             )}
 
             {chat && (

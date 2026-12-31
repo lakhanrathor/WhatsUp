@@ -83,13 +83,14 @@ async function deleteAccount(io, userId) {
     Sticker.deleteMany({ owner: id }),
     Message.updateMany(
       { $or: [{ visibleTo: id }, { deliveredTo: id }, { readBy: id }, { hiddenFor: id }, { "envelopes.user": id }] },
-      { $pull: { visibleTo: id, deliveredTo: id, readBy: id, hiddenFor: id, envelopes: { user: id } } }
+      { $pull: { visibleTo: id, deliveredTo: id, readBy: id, hiddenFor: id, envelopes: { user: id }, deliveredTimes: { user: id }, readTimes: { user: id } } }
     ),
     ThreadMessage.updateMany(
       { $or: [{ deliveredTo: id }, { readBy: id }, { "envelopes.user": id }] },
-      { $pull: { deliveredTo: id, readBy: id, envelopes: { user: id } } }
+      { $pull: { deliveredTo: id, readBy: id, envelopes: { user: id }, deliveredTimes: { user: id }, readTimes: { user: id } } }
     ),
     Thread.updateMany({ _id: { $in: theirThreads.map((t) => t._id) } }, { $pull: { participants: id } }),
+    User.updateMany({ blocked: id }, { $pull: { blocked: id } }),
   ]);
   const emptyThreads = await Thread.find({ participants: { $size: 0 } }).select("_id").lean();
   await Promise.all([
