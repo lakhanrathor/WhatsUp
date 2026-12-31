@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
 import { authApi } from "./api";
+import { disableWebPush } from "./webPush";
 import { nativeRinging, refreshNotificationPermission, supportsNativeMessages } from "./callActions";
 
 /**
@@ -90,6 +91,7 @@ export async function startPush(onTap, onReceive = () => {}) {
 
 /** On sign-out: stop this phone receiving the account's notifications. */
 export function stopPush() {
+  disableWebPush(); // this browser stops getting the account's notifications too
   const token = read();
   if (!token) return;
   write(null);

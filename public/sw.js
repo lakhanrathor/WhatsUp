@@ -25,3 +25,63 @@ self.addEventListener("fetch", (event) => {
   if (event.request.mode !== "navigate") return;
   event.respondWith(fetch(event.request).catch(() => caches.match(OFFLINE)));
 });
+
+/* ------------------------------ notifications ------------------------------ */
+
+/**
+ * Browser push from the server (server/lib/push.js): { title, body, tag, data,
+ * requireInteraction }. Skipped while WhatsNew is the focused window: the app
+ * shows its own toasts and call screen then.
+ */
+self.addEventListener("push", (event) => {
+  let note = {};
+  try {
+    note = event.data ? event.data.json() : {};
+  } catch {
+    return;
+  }
+  event.waitUntil(
+    (async () => {
+      const data = note.data || {};
+      // A call answered/declined elsewhere: just take its ringing notification away.
+      if (data.type === "call-ended" && !note.title) {
+        const open = await self.registration.getNotifications({ tag: note.tag });
+        open.forEach((n) => n.close());
+        return;
+      }
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      if (windows.some((w) => w.focused)) return;
+      await self.registration.showNotification(note.title || "WhatsNew", {
+        body: note.body || "",
+        tag: note.tag,
+        renotify: Boolean(note.tag),
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        data,
+        requireInteraction: Boolean(note.requireInteraction),
+      });
+    })()
+  );
+});
+
+/** Clicking one opens WhatsNew (or brings it forward) at that chat or private thread. */
+self.addEventListener("notificationclick", (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const params = new URLSearchParams();
+  if (data.threadId) params.set("thread", data.threadId);
+  if (data.chatId) params.set("chat", data.chatId);
+  const url = `/${params.toString() ? `?${params}` : ""}`;
+  event.waitUntil(
+    (async () => {
+      const windows = await self.clients.matchAll({ type: "window", includeUncontrolled: true });
+      const app = windows[0];
+      if (app) {
+        await app.focus();
+        app.postMessage({ type: "open-from-notification", chatId: data.chatId || null, threadId: data.threadId || null });
+        return;
+      }
+      await self.clients.openWindow(url);
+    })()
+  );
+});

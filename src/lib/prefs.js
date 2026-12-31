@@ -1,4 +1,5 @@
 /* Local, non-critical user preferences. */
+import { webPushActive } from "./webPush";
 
 const KEY_NOTIFY = "whatsup:notify";
 
@@ -38,6 +39,7 @@ export function showDesktopNotification({ title, body, icon }) {
   if (!("Notification" in window)) return;
   if (Notification.permission !== "granted" || !notificationsEnabled()) return;
   if (!document.hidden) return;
+  if (webPushActive()) return; // browser push shows it (even with the app closed): don't show it twice
 
   try {
     new Notification(title, { body, icon: icon || "/favicon.svg", tag: title });

@@ -180,6 +180,13 @@ new mongoose.Schema({
         type:[String],
         default:[],
         select:false
+    },
+
+    /** Browser push subscriptions (the desktop app / website), one per browser. */
+    webPushSubs:{
+        type:[{ endpoint:String, p256dh:String, auth:String, _id:false }],
+        default:[],
+        select:false
     }
 
 });

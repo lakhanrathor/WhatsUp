@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { enableWebPush, onNotificationOpen } from "../lib/webPush";
+import { notificationsEnabled } from "../lib/prefs";
 import { App as NativeApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import Sidebar from "../components/sidebar/Sidebar";
@@ -97,6 +99,12 @@ export default function ChatApp() {
       if (cancelled) cleanup();
       else stopTaps = cleanup;
     });
+    // Website / desktop app: keep this browser's push subscription fresh, and open what a notification points at.
+    if (notificationsEnabled()) enableWebPush();
+    const stopWebTaps = onNotificationOpen(({ chatId, threadId }) => {
+      if (threadId) openThreadRef.current(threadId, chatId);
+      else if (chatId) openChatRef.current({ _id: chatId });
+    });
     startPush(
       (data) => {
         // Calls need nothing here: the server re-sends a ringing call as soon as we connect.
@@ -118,6 +126,7 @@ export default function ChatApp() {
       cancelled = true;
       stop();
       stopTaps();
+      stopWebTaps();
     };
   }, [user?.id]);
 

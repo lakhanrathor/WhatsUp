@@ -514,6 +514,7 @@ router.post("/reset-password", async (req, res) => {
     user.pushTokens = [];
     user.ringTokens = [];
     user.messageTokens = [];
+    user.webPushSubs = [];
     await user.save();
     forgetSessionCache(String(user._id));
     await LoginThrottle.deleteOne({ email }); // the owner proved it by email: lift any sign-in lock
@@ -774,6 +775,44 @@ router.delete("/push-token", requireAuth, async (req, res) => {
 
   try {
     await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: token, ringTokens: token, messageTokens: token } });
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+/* ---- Browser push (desktop app / website) ---- */
+
+const MAX_WEB_SUBS = 5; // browsers per account; the oldest is dropped first
+const isPushEndpoint = (value) => typeof value === "string" && /^https:\/\/[^\s]{10,2000}$/.test(value);
+const isKeyPart = (value) => typeof value === "string" && /^[A-Za-z0-9_-]{10,200}={0,2}$/.test(value);
+
+/** The server's public push key; null when browser push isn't set up on this server. */
+router.get("/web-push-key", (req, res) => res.json({ key: process.env.VAPID_PUBLIC_KEY || null }));
+
+router.post("/web-push", requireAuth, async (req, res) => {
+  const { endpoint, keys } = req.body?.subscription || {};
+  if (!isPushEndpoint(endpoint) || !isKeyPart(keys?.p256dh) || !isKeyPart(keys?.auth)) {
+    return res.status(400).json({ message: "Invalid push subscription." });
+  }
+  try {
+    // A browser signed into a new account must stop receiving the old account's pushes.
+    await User.updateMany({ "webPushSubs.endpoint": endpoint }, { $pull: { webPushSubs: { endpoint } } });
+    await User.updateOne(
+      { _id: req.userId },
+      { $push: { webPushSubs: { $each: [{ endpoint, p256dh: keys.p256dh, auth: keys.auth }], $slice: -MAX_WEB_SUBS } } }
+    );
+    return res.json({ ok: true });
+  } catch (error) {
+    return fail(res, error);
+  }
+});
+
+router.delete("/web-push", requireAuth, async (req, res) => {
+  const { endpoint } = req.body || {};
+  if (!isPushEndpoint(endpoint)) return res.status(400).json({ message: "Invalid push subscription." });
+  try {
+    await User.updateOne({ _id: req.userId }, { $pull: { webPushSubs: { endpoint } } });
     return res.json({ ok: true });
   } catch (error) {
     return fail(res, error);

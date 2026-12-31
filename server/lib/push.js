@@ -47,6 +47,67 @@ function getMessaging() {
   return messaging;
 }
 
+/* ------------------------- browser push (Web Push) ------------------------ */
+
+/**
+ * The desktop app / website: standard Web Push with this server's VAPID keys
+ * (VAPID_PUBLIC_KEY + VAPID_PRIVATE_KEY). Without them it's a no-op. The browser's
+ * service worker (public/sw.js) shows the notification. Same wording as the phone:
+ * never message text, which the server doesn't have.
+ */
+let webpush = null;
+let webInitialised = false;
+function getWebPush() {
+  if (webInitialised) return webpush;
+  webInitialised = true;
+  const { VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY } = process.env;
+  if (!VAPID_PUBLIC_KEY || !VAPID_PRIVATE_KEY) {
+    console.log("Browser push disabled: VAPID_PUBLIC_KEY / VAPID_PRIVATE_KEY are not set.");
+    return null;
+  }
+  try {
+    webpush = require("web-push");
+    // The contact push services may use: the app's own address, never a person's email.
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || "https://whatsup-sg.onrender.com", VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY);
+    console.log("Browser push enabled.");
+  } catch (error) {
+    console.error(`Browser push disabled: ${error.message}`);
+    webpush = null;
+  }
+  return webpush;
+}
+
+/** Show `{ title, body, tag, data }` in every browser of these users. Never throws. */
+async function webPush(userIds, { title, body, tag, data = {}, ttlSeconds = 24 * 60 * 60, requireInteraction = false }) {
+  const wp = getWebPush();
+  const ids = [...new Set((userIds || []).map(String))];
+  if (!wp || !ids.length) return;
+  try {
+    const users = await User.find({ _id: { $in: ids }, "webPushSubs.0": { $exists: true } }).select("+webPushSubs").lean();
+    const payload = JSON.stringify({ title, body, tag, data, requireInteraction });
+    const dead = [];
+    await Promise.all(
+      users.flatMap((user) =>
+        user.webPushSubs.map((sub) =>
+          wp
+            .sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
+              TTL: ttlSeconds,
+              urgency: "high",
+            })
+            .catch((error) => {
+              // 404/410: the browser unsubscribed or the subscription expired.
+              if (error.statusCode === 404 || error.statusCode === 410) dead.push(sub.endpoint);
+              else console.warn(`Browser push failed (${error.statusCode || error.message})`);
+            })
+        )
+      )
+    );
+    if (dead.length) await User.updateMany({}, { $pull: { webPushSubs: { endpoint: { $in: dead } } } });
+  } catch (error) {
+    console.error(`Browser push failed: ${error.message}`);
+  }
+}
+
 /** FCM codes meaning the token will never work again (app uninstalled, etc.). */
 const DEAD_TOKEN = new Set([
   "messaging/registration-token-not-registered",
@@ -59,6 +120,7 @@ const DEAD_TOKEN = new Set([
  * Never throws: a push failure must not fail the message or call that caused it.
  */
 async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlSeconds }) {
+  const browsers = webPush(userIds, { title, body, tag, data, ttlSeconds });
   const users = await tokensOf(userIds);
   const tokens = [...new Set(users.flatMap((user) => user.pushTokens || []))];
   // v1.0.6+ installs show the notification themselves, so receiving it can confirm delivery.
@@ -77,6 +139,7 @@ async function pushToUsers(userIds, { title, body, data = {}, channel, tag, ttlS
         color: "#6366F1",
       },
     }),
+    browsers,
   ]);
 }
 
@@ -250,6 +313,14 @@ async function pushAppUpdate(version, notes = "") {
  * version shows it; opening the app shows the Accept / Decline prompt.
  */
 async function pushNearbyRequest(toId, { fromName, activity, distance, requestId }) {
+  webPush([toId], {
+    title: `${fromName} wants to join you for ${activity}`,
+    body: `${distance} away. Open WhatsNew to accept.`,
+    tag: `nearby:${requestId}`,
+    data: { type: "nearby-request" },
+    ttlSeconds: 120,
+    requireInteraction: true,
+  });
   const [user] = await tokensOf([toId]);
   const tokens = user?.pushTokens || [];
   if (!tokens.length) return;
@@ -263,6 +334,13 @@ async function pushNearbyRequest(toId, { fromName, activity, distance, requestId
 
 /** Nearby auto-match: someone close by just went live for the same thing as you. */
 async function pushNearbyMatch(toId, { name, activity, distance }) {
+  webPush([toId], {
+    title: `${name} is also looking for ${activity}`,
+    body: `${distance} away. Open WhatsNew to send a request.`,
+    tag: `nearby-match:${activity}`,
+    data: { type: "nearby-match" },
+    ttlSeconds: 15 * 60,
+  });
   const [user] = await tokensOf([toId]);
   const tokens = user?.pushTokens || [];
   if (!tokens.length) return;
@@ -281,6 +359,15 @@ const CALL_TTL_SECONDS = 45; // a call push is useless once it would have stoppe
  * call service turns into a ringing call screen; older installs get a notification.
  */
 async function pushCall(calleeId, { callId, callerName, chatId, media = "audio" }) {
+  // Browsers: a notification that stays until clicked; opening the app shows the ringing call.
+  webPush([calleeId], {
+    title: media === "video" ? "Incoming video call" : "Incoming call",
+    body: media === "video" ? `${callerName} is video calling you` : `${callerName} is calling you`,
+    tag: `call:${callId}`,
+    data: { type: "call", chatId },
+    ttlSeconds: CALL_TTL_SECONDS,
+    requireInteraction: true,
+  });
   const [user] = await tokensOf([calleeId]);
   if (!user) return;
   const ring = user.ringTokens || [];
@@ -305,6 +392,14 @@ async function pushCall(calleeId, { callId, callerName, chatId, media = "audio" 
  * notification; "answered" / "declined" (handled on another device) just stop it.
  */
 async function pushCallEnded(calleeId, { callId, callerName, chatId, reason, media = "audio" }) {
+  // Browsers: the ringing notification is replaced (same tag) by "Missed call", or closed.
+  webPush([calleeId], {
+    title: reason === "missed" ? (media === "video" ? "Missed video call" : "Missed call") : "",
+    body: reason === "missed" ? `from ${callerName}` : "",
+    tag: `call:${callId}`,
+    data: { type: "call-ended", chatId, reason },
+    ttlSeconds: CALL_TTL_SECONDS,
+  });
   const [user] = await tokensOf([calleeId]);
   await send(user?.ringTokens || [], {
     data: { type: "call-ended", callId, callerName, chatId, reason, media },
@@ -314,10 +409,10 @@ async function pushCallEnded(calleeId, { callId, callerName, chatId, reason, med
 
 /** Whether ringing this user can reach a phone even though they aren't connected. */
 async function hasPushTokens(userId) {
-  if (!getMessaging()) return false;
+  if (!getMessaging() && !getWebPush()) return false;
   try {
-    const user = await User.findById(userId).select("+pushTokens").lean();
-    return Boolean(user?.pushTokens?.length);
+    const user = await User.findById(userId).select("+pushTokens +webPushSubs").lean();
+    return Boolean((getMessaging() && user?.pushTokens?.length) || (getWebPush() && user?.webPushSubs?.length));
   } catch {
     return false;
   }

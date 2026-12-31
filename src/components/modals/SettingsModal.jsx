@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { disableWebPush, enableWebPush } from "../../lib/webPush";
 import Modal from "../ui/Modal";
 import ChatBackgroundPicker from "./ChatBackgroundPicker";
 import ChatThemePicker from "./ChatThemePicker";
@@ -77,6 +78,7 @@ export default function SettingsModal({ open, onClose }) {
     if (notify) {
       setNotificationsEnabled(false);
       setNotify(false);
+      disableWebPush();
       return;
     }
 
@@ -89,7 +91,9 @@ export default function SettingsModal({ open, onClose }) {
     if (result === "granted") {
       setNotificationsEnabled(true);
       setNotify(true);
-      toast.success("Notifications on", "You'll be alerted when the tab is in the background.");
+      toast.success("Notifications on", "You'll be notified about new messages and calls.");
+      // Browser push (even when WhatsNew is closed). The browser can take a while to sign up, so it runs on its own.
+      enableWebPush();
     } else {
       toast.error(
         "Permission denied",
@@ -212,7 +216,7 @@ export default function SettingsModal({ open, onClose }) {
             <div className="setting-row__hint">
               {permission === "denied"
                 ? "Blocked by your browser — enable it in site settings."
-                : "Get notified about new messages when this tab is in the background."}
+                : "Get notified about new messages and calls, even when WhatsNew is closed."}
             </div>
           </div>
           <button
