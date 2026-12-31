@@ -510,7 +510,7 @@ router.put("/block", async (req, res) => {
     await User.updateOne({ _id: req.userId }, blocked ? { $addToSet: { blocked: userId } } : { $pull: { blocked: userId } });
     forget(req.userId, userId);
     const io = req.app.get("io");
-    syncPresence(io, req.app.get("onlineUsers"), req.userId, userId, blocked);
+    syncPresence(io, req.app.get("shownOnline"), req.userId, userId, blocked);
     // Their chat list reloads, so my photo and "about" change for them without a hint why.
     const shared = await Chat.findOne({ type: "private", members: { $all: [req.userId, userId], $size: 2 } }).select("_id").lean();
     if (shared) emitToUsers(io, [String(userId)], "chat:refresh", { chatId: String(shared._id) });

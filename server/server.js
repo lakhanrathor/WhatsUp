@@ -407,21 +407,23 @@ connectToMongo();
 
 /** userId -> number of open sockets (a user can have several tabs/devices). */
 const onlineUsers = new Map();
-app.set("onlineUsers", onlineUsers); // the block route updates online status right away
+/** userId -> open sockets not idle (the app was in use within the last minute). What others see as "Online". */
+const shownOnline = new Map();
+app.set("shownOnline", shownOnline); // the block route updates online status right away
 
-function markOnline(userId) {
-  const count = onlineUsers.get(userId) || 0;
-  onlineUsers.set(userId, count + 1);
+function markOnline(userId, map = onlineUsers) {
+  const count = map.get(userId) || 0;
+  map.set(userId, count + 1);
   return count === 0; // true => transitioned offline -> online
 }
 
-function markOffline(userId) {
-  const count = onlineUsers.get(userId) || 0;
+function markOffline(userId, map = onlineUsers) {
+  const count = map.get(userId) || 0;
   if (count <= 1) {
-    onlineUsers.delete(userId);
+    map.delete(userId);
     return true; // fully offline now
   }
-  onlineUsers.set(userId, count - 1);
+  map.set(userId, count - 1);
   return false;
 }
 
@@ -461,12 +463,24 @@ io.on("connection", (socket) => {
   const hiddenFrom = () => blockedEitherWay(currentUserId).catch(() => []);
   const sendPresenceList = async () => {
     const hide = new Set(await hiddenFrom());
-    socket.emit("presence:list", Array.from(onlineUsers.keys()).filter((id) => !hide.has(String(id))));
+    socket.emit("presence:list", Array.from(shownOnline.keys()).filter((id) => !hide.has(String(id))));
   };
-  if (markOnline(currentUserId)) {
-    hiddenFrom().then((hide) => socket.broadcast.except(hide.map(userRoom)).emit("presence:online", currentUserId));
-  }
+  const announce = (event) =>
+    hiddenFrom().then((hide) => socket.broadcast.except(hide.map(userRoom)).emit(event, currentUserId));
+  markOnline(currentUserId);
+  if (markOnline(currentUserId, shownOnline)) announce("presence:online");
   sendPresenceList();
+
+  /* The app wasn't used for a minute (or is back): still connected, so calls and
+     messages arrive, but others see Offline. */
+  socket.on("presence:away", (away) => {
+    away = Boolean(away);
+    if (away === Boolean(socket.data.away)) return;
+    socket.data.away = away;
+    if (away ? markOffline(currentUserId, shownOnline) : markOnline(currentUserId, shownOnline)) {
+      announce(away ? "presence:offline" : "presence:online");
+    }
+  });
 
   /* Kept so older clients don't error; the id they send is ignored. */
   socket.on("register", sendPresenceList);
@@ -582,9 +596,8 @@ io.on("connection", (socket) => {
   });
 
   socket.on("disconnect", () => {
-    if (currentUserId && markOffline(currentUserId)) {
-      hiddenFrom().then((hide) => socket.broadcast.except(hide.map(userRoom)).emit("presence:offline", currentUserId));
-    }
+    markOffline(currentUserId);
+    if (!socket.data.away && markOffline(currentUserId, shownOnline)) announce("presence:offline");
   });
 
   /* Registered last so its own disconnect handler sees the updated presence map. */

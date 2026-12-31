@@ -48,9 +48,25 @@ export function SocketProvider({ children }) {
     socketRef.current = instance;
     setSocket(instance);
 
+    // Not using WhatsNew (hidden tab, another window in front, app in background) for a minute: show Offline to others.
+    let away = false;
+    let idleTimer = null;
+    const setAway = (value) => {
+      if (away !== value) instance.emit("presence:away", (away = value));
+    };
+    const onActivity = () => {
+      clearTimeout(idleTimer);
+      if (document.hidden || !document.hasFocus()) idleTimer = setTimeout(() => setAway(true), 60 * 1000);
+      else setAway(false);
+    };
+    const activityEvents = ["visibilitychange", "focus", "blur"];
+    activityEvents.forEach((name) => (name === "visibilitychange" ? document : window).addEventListener(name, onActivity));
+    onActivity(); // opened in the background: start the minute now
+
     const onConnect = () => {
       setConnected(true);
       instance.emit("register", userId);
+      if (away) instance.emit("presence:away", true); // a new connection starts as online
     };
     const onDisconnect = () => setConnected(false);
     const onPresence = (ids) => setOnlineIds(new Set((ids || []).map(String)));
@@ -75,6 +91,8 @@ export function SocketProvider({ children }) {
       instance.off("presence:list", onPresence);
       instance.off("presence:online", onPresenceUp);
       instance.off("presence:offline", onPresenceDown);
+      clearTimeout(idleTimer);
+      activityEvents.forEach((name) => (name === "visibilitychange" ? document : window).removeEventListener(name, onActivity));
       instance.disconnect();
       socketRef.current = null;
     };
