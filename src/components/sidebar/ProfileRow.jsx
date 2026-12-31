@@ -6,6 +6,7 @@ import ProfileModal from "../modals/ProfileModal";
 import NearbyModal from "../nearby/NearbyModal";
 import { OFFLINE_REASON, currentPosition, nearbyApi, titleCase } from "../../lib/nearby";
 import { stopWatchingLeaving, watchLeaving } from "../../lib/geofence";
+import { useInstallApp } from "../../lib/install";
 import { useToast } from "../../context/ToastContext";
 import { useAuth } from "../../context/AuthContext";
 import { useDialog } from "../../context/DialogContext";
@@ -20,6 +21,7 @@ export default function ProfileRow({ onOpenSettings }) {
   const dialog = useDialog();
 
   const [menuOpen, setMenuOpen] = useState(false);
+  const installApp = useInstallApp();
   const [profileOpen, setProfileOpen] = useState(false);
   const [nearbyOpen, setNearbyOpen] = useState(false);
   const [lives, setLives] = useState([]); // what I'm live for on Nearby (oldest first)
@@ -153,6 +155,17 @@ export default function ProfileRow({ onOpenSettings }) {
           >
             Settings
           </MenuItem>
+          {installApp && (
+            <MenuItem
+              icon="download"
+              onClick={() => {
+                setMenuOpen(false);
+                installApp();
+              }}
+            >
+              Install app
+            </MenuItem>
+          )}
           <MenuSeparator />
           <MenuItem icon="logOut" danger onClick={confirmLogout}>
             Sign out

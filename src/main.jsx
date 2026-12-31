@@ -20,6 +20,11 @@ if (Capacitor.isNativePlatform()) {
     ?.setAttribute("content", "width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1, user-scalable=no");
 }
 
+// The website can be installed as a desktop app (PWA). Not in the Android app, which has its own offline page.
+if (!Capacitor.isNativePlatform() && "serviceWorker" in navigator) {
+  window.addEventListener("load", () => navigator.serviceWorker.register("/sw.js").catch(() => {}));
+}
+
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>
     <App />
