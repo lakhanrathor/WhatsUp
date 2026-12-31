@@ -5,7 +5,10 @@ const KEY_NOTIFY = "whatsup:notify";
 
 export function notificationsEnabled() {
   try {
-    return localStorage.getItem(KEY_NOTIFY) === "1";
+    const saved = localStorage.getItem(KEY_NOTIFY);
+    // Never chosen here: on if the browser already allows notifications. "0" (switched off) is kept.
+    if (saved === null) return "Notification" in window && Notification.permission === "granted";
+    return saved === "1";
   } catch {
     return false;
   }
