@@ -1,6 +1,5 @@
 const fs = require("fs");
 const User = require("../models/User");
-const Chat = require("../models/Chat");
 
 /**
  * Firebase Cloud Messaging for the Android app: wakes a phone for new messages
@@ -85,14 +84,13 @@ async function webPush(userIds, { title, body, tag, data = {}, ttlSeconds = 24 *
   if (!wp || !ids.length) return;
   try {
     const users = await User.find({ _id: { $in: ids }, "webPushSubs.0": { $exists: true } }).select("+webPushSubs").lean();
-    // A new message: also send the unread total, for the count on the desktop app's icon.
-    const badges = data.type === "message" ? await unreadTotals(users.map((user) => user._id)) : {};
+    const payload = JSON.stringify({ title, body, tag, data, requireInteraction });
     const dead = [];
     await Promise.all(
       users.flatMap((user) =>
         user.webPushSubs.map((sub) =>
           wp
-            .sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, JSON.stringify({ title, body, tag, data, requireInteraction, badge: badges[user._id] }), {
+            .sendNotification({ endpoint: sub.endpoint, keys: { p256dh: sub.p256dh, auth: sub.auth } }, payload, {
               TTL: ttlSeconds,
               urgency: "high",
             })
@@ -108,26 +106,6 @@ async function webPush(userIds, { title, body, tag, data = {}, ttlSeconds = 24 *
   } catch (error) {
     console.error(`Browser push failed: ${error.message}`);
   }
-}
-
-/** userId -> unread messages across the chats in their list (same as the app's total). */
-async function unreadTotals(userIds) {
-  const totals = {};
-  await Promise.all(
-    userIds.map(async (id) => {
-      const [row] = await Chat.aggregate([
-        {
-          $match: {
-            $or: [{ type: "private", members: id }, { type: "group", $or: [{ activeMembers: id }, { "removedMembers.user": id }] }],
-            hiddenFor: { $ne: id },
-          },
-        },
-        { $group: { _id: null, n: { $sum: { $ifNull: [`$unreadCounts.${id}`, 0] } } } },
-      ]);
-      totals[id] = row?.n || 0;
-    })
-  );
-  return totals;
 }
 
 /** FCM codes meaning the token will never work again (app uninstalled, etc.). */
