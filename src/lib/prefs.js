@@ -38,7 +38,7 @@ export async function requestNotificationPermission() {
 export function showDesktopNotification({ title, body, icon }) {
   if (!("Notification" in window)) return;
   if (Notification.permission !== "granted" || !notificationsEnabled()) return;
-  if (!document.hidden) return;
+  if (document.hasFocus()) return; // only when WhatsNew isn't the window you're using (hidden tab, or another window in front)
   if (webPushActive()) return; // browser push shows it (even with the app closed): don't show it twice
 
   try {
